@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>工作人员端 · 转介单待接手列表</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">心</div>
+          <div>
+            <h1 class="brand-title">高校心理支持 · 工作人员接手台</h1>
+            <p class="brand-sub">核对已提交转介单、原始证据与预约回执并确认人工接手</p>
+          </div>
+        </div>
+
+        <nav class="nav-tabs" aria-label="角色切换">
+          <a class="nav-tab" href="/">学生端 · 发起求助</a>
+          <a class="nav-tab active" href="/staff">工作人员端 · 转介接手</a>
+        </nav>
+
+        <div class="topbar-actions">
+          <button id="refreshQueueBtn" type="button" class="btn btn-sm">刷新列表</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="page-shell">
+      <div id="staffErrorBanner" class="banner banner-error hidden" role="alert">
+        <div>
+          <p class="banner-title">操作未完成</p>
+          <p id="staffErrorText" class="banner-body"></p>
+        </div>
+        <button id="dismissStaffErrorBtn" type="button" class="btn btn-sm">关闭</button>
+      </div>
+
+      <div class="staff-grid">
+        <!-- Left Rail: Referral Queue -->
+        <aside class="card" aria-label="转介单列表">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">转介单列表</h2>
+              <p class="card-subtitle">仅展示学生已确认预约的转介单</p>
+            </div>
+          </div>
+
+          <div class="filter-tabs" role="tablist">
+            <button id="tabPending" type="button" class="filter-tab active" data-tab="pending">
+              待接手 (<span id="pendingCount">0</span>)
+            </button>
+            <button id="tabHandedOff" type="button" class="filter-tab" data-tab="handed_off">
+              已接手 (<span id="handedOffCount">0</span>)
+            </button>
+            <button id="tabAll" type="button" class="filter-tab" data-tab="all">
+              全部
+            </button>
+          </div>
+
+          <div id="queueList" class="queue-list"></div>
+        </aside>
+
+        <!-- Right Pane: Referral Dossier -->
+        <section id="detailPane" class="card" aria-label="转介单详情">
+          <div class="card-body">
+            <div class="empty-state">
+              <h3>请从左侧选择一条转介单</h3>
+              <p>学生完成时段确认并提交后，转介单会出现在左侧待接手列表中。</p>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <script type="module" src="/static/staff.js"></script>
+  </body>
+</html>

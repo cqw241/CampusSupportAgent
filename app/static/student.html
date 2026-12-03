@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>学生端 · 高校求助与转介工作台</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">心</div>
+          <div>
+            <h1 class="brand-title">高校心理支持 · 求助与转介</h1>
+            <p class="brand-sub">PR 1 纯文字求助、模拟预约与人工接手</p>
+          </div>
+        </div>
+
+        <nav class="nav-tabs" aria-label="角色切换">
+          <a class="nav-tab active" href="/">学生端 · 发起求助</a>
+          <a class="nav-tab" href="/staff">工作人员端 · 转介接手</a>
+        </nav>
+
+        <div class="topbar-actions">
+          <label for="studentSelect" class="hint-text">合成学生</label>
+          <select id="studentSelect" class="select-input" aria-label="选择合成学生资料"></select>
+          <button id="newCaseBtn" type="button" class="btn btn-sm">新建求助</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="page-shell">
+      <section class="progress-ribbon" aria-label="当前求助进度">
+        <div class="stage-steps">
+          <div id="stageDraft" class="stage-step active">
+            <span class="stage-dot"></span>
+            <span>整理草稿与选时</span>
+          </div>
+          <span class="stage-arrow" aria-hidden="true">→</span>
+          <div id="stageSubmitted" class="stage-step">
+            <span class="stage-dot"></span>
+            <span>预约已登记</span>
+          </div>
+          <span class="stage-arrow" aria-hidden="true">→</span>
+          <div id="stageHandedOff" class="stage-step">
+            <span class="stage-dot"></span>
+            <span>人工已接手</span>
+          </div>
+        </div>
+
+        <div class="status-meta">
+          <span id="caseStatusBadge" class="badge badge-draft">草稿整理中</span>
+          <span id="caseIdText" class="mono hint-text"></span>
+          <button id="refreshBtn" type="button" class="btn btn-sm">刷新状态</button>
+        </div>
+      </section>
+
+      <div id="errorBanner" class="banner banner-error hidden" role="alert">
+        <div>
+          <p class="banner-title">操作未完成</p>
+          <p id="errorBannerText" class="banner-body"></p>
+        </div>
+        <button id="dismissErrorBtn" type="button" class="btn btn-sm">关闭</button>
+      </div>
+
+      <section id="handoffBanner" class="banner banner-emerald hidden" aria-live="polite">
+        <div>
+          <p class="banner-title">人工已接手</p>
+          <p id="handoffBannerText" class="banner-body"></p>
+        </div>
+        <span id="handoffReceiptBadge" class="badge badge-emerald mono"></span>
+      </section>
+
+      <div class="student-grid">
+        <!-- Left: Conversation & Input -->
+        <section class="card" aria-label="求助表达与对话记录">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">求助表达</h2>
+              <p class="card-subtitle">用文字说明你近期的困扰与联系偏好，可分多条补充</p>
+            </div>
+            <span id="modelTag" class="mono hint-text"></span>
+          </div>
+
+          <div class="card-body">
+            <div id="studentProfileStrip" class="profile-strip"></div>
+
+            <div id="messageStream" class="message-stream" aria-live="polite"></div>
+
+            <div id="composerSection">
+              <div class="sample-row">
+                <span class="sample-label">快速填入示例（不会自动发送）：</span>
+                <button
+                  type="button"
+                  class="btn btn-sm sample-btn"
+                  data-sample="我想找老师聊聊。这几天一直没睡好，白天上课很难集中注意力，感觉作业都快跟不上了。周三晚上 19:20 以后有空，最好先发站内消息联系我。"
+                >
+                  示例一：睡眠与学习压力
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-sm sample-btn"
+                  data-sample="最近和室友闹了矛盾，情绪很低落，晚上常常反复想这件事。如果可以的话希望尽快联系我，周四下午或者周五上午方便线上文字沟通。"
+                >
+                  示例二：情绪困扰与尽快联系
+                </button>
+              </div>
+
+              <form id="messageForm">
+                <textarea
+                  id="messageInput"
+                  class="textarea-input"
+                  placeholder="在这里写下你想说的内容，比如最近发生了什么、对生活或学习有什么影响、希望什么时候以及用什么方式联系你……"
+                  rows="4"
+                  required
+                ></textarea>
+                <div class="composer-footer">
+                  <span id="composerHint" class="hint-text">发送后由 Agent 整理草稿并查询空档，不会直接预约。</span>
+                  <button id="sendMessageBtn" type="submit" class="btn btn-primary">
+                    发送并整理草稿
+                  </button>
+                </div>
+              </form>
+            </div>
+
+            <div id="lockedComposerNote" class="empty-state hidden">
+              <h3>本次求助已提交至心理中心</h3>
+              <p>如需重新发起一笔新的求助，可点击右上角「新建求助」。</p>
+            </div>
+          </div>
+        </section>
+
+        <!-- Right: Referral Draft, Slot Selection, and Receipts -->
+        <div>
+          <section class="card" aria-label="求助草稿">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">求助草稿</h2>
+                <p class="card-subtitle">点击来源编号（如 M1）可定位对应原始消息</p>
+              </div>
+              <button id="toggleEditDraftBtn" type="button" class="btn btn-sm hidden">编辑草稿</button>
+            </div>
+
+            <div class="card-body">
+              <div id="draftEmpty" class="empty-state">
+                <h3>尚未生成求助草稿</h3>
+                <p>在左侧发送求助文字后，这里会整理出可核对的草稿要点与可选预约时段。</p>
+              </div>
+
+              <div id="draftView" class="hidden"></div>
+
+              <form id="draftEditForm" class="hidden">
+                <div class="form-group">
+                  <label for="editSummary">转介摘要</label>
+                  <textarea id="editSummary" class="textarea-input" rows="2"></textarea>
+                </div>
+                <div class="form-group">
+                  <label for="editHelpWanted">希望获得的帮助</label>
+                  <textarea id="editHelpWanted" class="textarea-input" rows="2"></textarea>
+                </div>
+                <div class="form-group">
+                  <label for="editLifeImpact">困扰对当下生活的影响</label>
+                  <textarea id="editLifeImpact" class="textarea-input" rows="2"></textarea>
+                </div>
+                <div class="form-group">
+                  <label for="editContactPref">联系偏好</label>
+                  <input id="editContactPref" class="text-input" type="text" />
+                </div>
+                <div class="composer-footer">
+                  <button id="cancelEditDraftBtn" type="button" class="btn btn-sm">取消</button>
+                  <button id="saveDraftBtn" type="submit" class="btn btn-primary btn-sm">保存草稿修改</button>
+                </div>
+              </form>
+            </div>
+          </section>
+
+          <!-- Slot Picker (visible while DRAFTING and draft exists) -->
+          <section id="slotCard" class="card hidden" aria-label="选择模拟预约时段">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">选择模拟预约时段</h2>
+                <p class="card-subtitle">学生确认前服务端不会写入预约记录</p>
+              </div>
+              <span id="availableSlotCount" class="badge badge-draft"></span>
+            </div>
+
+            <div class="card-body">
+              <p class="slot-notice">
+                请先核对上方草稿，再点选一个方便沟通的时段并点击确认。确认后将向模拟预约服务写入唯一预约记录并提交给工作人员。
+              </p>
+              <div id="slotGrid" class="slot-grid"></div>
+              <button id="confirmBookingBtn" type="button" class="btn btn-primary btn-lg" disabled>
+                请选择一个预约时段
+              </button>
+            </div>
+          </section>
+
+          <!-- Booking & Handoff Receipts (visible after SUBMITTED) -->
+          <section id="receiptCard" class="card hidden" aria-label="预约与人工接手状态">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">预约与接手进度</h2>
+                <p class="card-subtitle">预约回执与工作人员接手回执均由服务端分别持久化保存</p>
+              </div>
+              <span id="receiptStatusBadge" class="badge badge-submitted"></span>
+            </div>
+
+            <div class="card-body">
+              <div id="receiptBody"></div>
+              <details id="studentTraceDetails" class="trace-details">
+                <summary>展开服务端执行轨迹</summary>
+                <ol id="studentTraceList" class="trace-list"></ol>
+              </details>
+            </div>
+          </section>
+        </div>
+      </div>
+    </main>
+
+    <script type="module" src="/static/student.js"></script>
+  </body>
+</html>
