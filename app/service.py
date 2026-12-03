@@ -1,0 +1,648 @@
+from __future__ import annotations
+
+import json
+import sqlite3
+import uuid
+from datetime import datetime, timezone
+from typing import Any
+
+from app.config import Settings
+from app.db import init_db, open_connection
+from app.llm import run_agent_turn
+from app.schemas import ReferralDraft, UpdateDraftRequest, validate_draft_against_context
+
+STATUS_LABELS = {
+    "DRAFTING": "草稿整理中",
+    "SUBMITTED": "已提交，等待人工接手",
+    "HANDED_OFF": "人工已接手",
+}
+
+
+class ServiceError(Exception):
+    def __init__(self, status_code: int, detail: str):
+        super().__init__(detail)
+        self.status_code = status_code
+        self.detail = detail
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+
+
+def _new_id(prefix: str) -> str:
+    return f"{prefix}-{uuid.uuid4().hex[:10]}"
+
+
+def _format_slot(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "counselor_name": row["counselor_name"],
+        "day_label": row["day_label"],
+        "date_str": row["date_str"],
+        "start_time": row["start_time"],
+        "end_time": row["end_time"],
+        "channel": row["channel"],
+        "is_booked": bool(row["is_booked"]),
+        "label": f"{row['day_label']} ({row['date_str']}) {row['start_time']}–{row['end_time']}",
+    }
+
+
+def _time_window_match(start_time: str, time_window: str | None) -> bool:
+    if not time_window:
+        return True
+    hour = int(start_time.split(":")[0])
+    if "上" in time_window or "早" in time_window:
+        return hour < 12
+    if "下" in time_window:
+        return 12 <= hour < 18
+    if "晚" in time_window:
+        return hour >= 18
+    return True
+
+
+class CampusSupportService:
+    def __init__(self, settings: Settings):
+        self.settings = settings
+        init_db(settings.db_path)
+
+    def _connect(self) -> sqlite3.Connection:
+        return open_connection(self.settings.db_path)
+
+    def _append_trace(
+        self,
+        conn: sqlite3.Connection,
+        case_id: str,
+        event_type: str,
+        summary: str,
+        payload: dict[str, Any] | None = None,
+    ) -> None:
+        conn.execute(
+            """
+            INSERT INTO trace_events (case_id, event_type, summary, payload_json, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                case_id,
+                event_type,
+                summary,
+                json.dumps(payload or {}, ensure_ascii=False),
+                _now_iso(),
+            ),
+        )
+
+    def list_students(self) -> list[dict[str, Any]]:
+        conn = self._connect()
+        try:
+            rows = conn.execute("SELECT * FROM students ORDER BY id").fetchall()
+            return [dict(r) for r in rows]
+        finally:
+            conn.close()
+
+    def list_slots(
+        self,
+        *,
+        available_only: bool = False,
+        preferred_day: str | None = None,
+        time_window: str | None = None,
+    ) -> list[dict[str, Any]]:
+        conn = self._connect()
+        try:
+            sql = "SELECT * FROM slots"
+            params: list[Any] = []
+            clauses: list[str] = []
+            if available_only:
+                clauses.append("is_booked = 0")
+            if preferred_day:
+                clauses.append("(day_label LIKE ? OR date_str LIKE ?)")
+                params.extend([f"%{preferred_day}%", f"%{preferred_day}%"])
+            if clauses:
+                sql += " WHERE " + " AND ".join(clauses)
+            sql += " ORDER BY date_str, start_time"
+            rows = conn.execute(sql, params).fetchall()
+            slots = [_format_slot(r) for r in rows]
+            if time_window:
+                slots = [s for s in slots if _time_window_match(s["start_time"], time_window)]
+            return slots
+        finally:
+            conn.close()
+
+    def list_bookings(self) -> list[dict[str, Any]]:
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                """
+                SELECT b.*, s.counselor_name, s.day_label, s.date_str, s.start_time, s.end_time, s.channel,
+                       st.name AS student_name, st.student_no
+                FROM bookings b
+                JOIN slots s ON s.id = b.slot_id
+                JOIN students st ON st.id = b.student_id
+                ORDER BY b.confirmed_at DESC
+                """
+            ).fetchall()
+            return [
+                {
+                    "id": r["id"],
+                    "request_id": r["request_id"],
+                    "case_id": r["case_id"],
+                    "student_id": r["student_id"],
+                    "student_name": r["student_name"],
+                    "student_no": r["student_no"],
+                    "slot_id": r["slot_id"],
+                    "slot_label": f"{r['day_label']} ({r['date_str']}) {r['start_time']}–{r['end_time']}",
+                    "counselor_name": r["counselor_name"],
+                    "channel": r["channel"],
+                    "status": r["status"],
+                    "confirmed_at": r["confirmed_at"],
+                }
+                for r in rows
+            ]
+        finally:
+            conn.close()
+
+    def create_case(self, student_id: str | None = None) -> dict[str, Any]:
+        conn = self._connect()
+        try:
+            if student_id:
+                student = conn.execute("SELECT id FROM students WHERE id = ?", (student_id,)).fetchone()
+                if not student:
+                    raise ServiceError(404, f"未找到学生资料: {student_id}")
+                target_student_id = student["id"]
+            else:
+                student = conn.execute("SELECT id FROM students ORDER BY id LIMIT 1").fetchone()
+                if not student:
+                    raise ServiceError(500, "缺少合成学生种子数据")
+                target_student_id = student["id"]
+
+            case_id = _new_id("case")
+            now = _now_iso()
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                """
+                INSERT INTO cases (id, student_id, status, draft_json, created_at, updated_at)
+                VALUES (?, ?, 'DRAFTING', NULL, ?, ?)
+                """,
+                (case_id, target_student_id, now, now),
+            )
+            self._append_trace(conn, case_id, "case_created", "创建求助会话（草稿阶段，无预约记录）")
+            conn.execute("COMMIT")
+            return self._serialize_case(conn, case_id)
+        except Exception:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+    def list_cases(self) -> list[dict[str, Any]]:
+        conn = self._connect()
+        try:
+            rows = conn.execute("SELECT id FROM cases ORDER BY updated_at DESC").fetchall()
+            return [self._serialize_case(conn, r["id"]) for r in rows]
+        finally:
+            conn.close()
+
+    def get_case(self, case_id: str) -> dict[str, Any]:
+        conn = self._connect()
+        try:
+            return self._serialize_case(conn, case_id)
+        finally:
+            conn.close()
+
+    def submit_student_message(self, case_id: str, content: str) -> dict[str, Any]:
+        cleaned = content.strip()
+        if not cleaned:
+            raise ServiceError(400, "求助内容不能为空")
+
+        conn = self._connect()
+        try:
+            case_row = conn.execute("SELECT * FROM cases WHERE id = ?", (case_id,)).fetchone()
+            if not case_row:
+                raise ServiceError(404, f"未找到求助会话: {case_id}")
+            if case_row["status"] != "DRAFTING":
+                raise ServiceError(409, "该求助已提交转介，如需发起新的求助请新建会话")
+
+            student = dict(
+                conn.execute("SELECT * FROM students WHERE id = ?", (case_row["student_id"],)).fetchone()
+            )
+
+            student_msg_count = conn.execute(
+                "SELECT COUNT(*) FROM messages WHERE case_id = ? AND role = 'student'",
+                (case_id,),
+            ).fetchone()[0]
+            source_label = f"M{student_msg_count + 1}"
+            now = _now_iso()
+
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                """
+                INSERT INTO messages (id, case_id, source_label, role, modality, content, created_at)
+                VALUES (?, ?, ?, 'student', 'text', ?, ?)
+                """,
+                (_new_id("msg"), case_id, source_label, cleaned, now),
+            )
+            self._append_trace(
+                conn,
+                case_id,
+                "message_received",
+                f"收到学生文字消息 {source_label}",
+                {"source_label": source_label, "length": len(cleaned)},
+            )
+            conn.execute("UPDATE cases SET updated_at = ? WHERE id = ?", (now, case_id))
+            conn.execute("COMMIT")
+
+            history = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT * FROM messages WHERE case_id = ? ORDER BY created_at, rowid",
+                    (case_id,),
+                ).fetchall()
+            ]
+        except Exception:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+        # 模型与只读工具调用在数据库写事务外执行，避免长时间持锁
+        def query_slots_tool(preferred_day: str | None, time_window: str | None) -> list[dict[str, Any]]:
+            return self.list_slots(
+                available_only=True,
+                preferred_day=preferred_day,
+                time_window=time_window,
+            )
+
+        turn_result = run_agent_turn(
+            settings=self.settings,
+            student=student,
+            messages_history=history,
+            query_slots_fn=query_slots_tool,
+        )
+
+        available_slots = self.list_slots(available_only=True)
+        valid_source_labels = {m["source_label"] for m in history if m["role"] == "student"}
+        available_slot_ids = {s["id"] for s in available_slots}
+
+        validated_draft, validation_notes = validate_draft_against_context(
+            turn_result.raw_draft,
+            valid_source_labels=valid_source_labels,
+            available_slot_ids=available_slot_ids,
+            allow_student_edited=False,
+        )
+
+        conn = self._connect()
+        try:
+            assistant_count = conn.execute(
+                "SELECT COUNT(*) FROM messages WHERE case_id = ? AND role = 'assistant'",
+                (case_id,),
+            ).fetchone()[0]
+            assistant_label = f"A{assistant_count + 1}"
+            now = _now_iso()
+
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                """
+                INSERT INTO messages (id, case_id, source_label, role, modality, content, created_at)
+                VALUES (?, ?, ?, 'assistant', 'text', ?, ?)
+                """,
+                (_new_id("msg"), case_id, assistant_label, turn_result.assistant_reply, now),
+            )
+            conn.execute(
+                """
+                UPDATE cases
+                SET draft_json = ?, updated_at = ?
+                WHERE id = ? AND status = 'DRAFTING'
+                """,
+                (validated_draft.model_dump_json(), now, case_id),
+            )
+            for tc in turn_result.tool_calls_log:
+                self._append_trace(
+                    conn,
+                    case_id,
+                    "tool_query_slots",
+                    f"只读查询可用预约空档，返回 {tc['result_count']} 个时段",
+                    tc,
+                )
+            self._append_trace(
+                conn,
+                case_id,
+                "draft_validated",
+                f"模型（{turn_result.model_name}）生成草稿并通过服务端校验",
+                {
+                    "model": turn_result.model_name,
+                    "used_mock": turn_result.used_mock,
+                    "usage": turn_result.usage,
+                    "validation_notes": validation_notes,
+                    "recommended_slot_ids": validated_draft.recommended_slot_ids,
+                },
+            )
+            conn.execute("COMMIT")
+            return self._serialize_case(conn, case_id)
+        except Exception:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+    def update_draft(self, case_id: str, patch: UpdateDraftRequest) -> dict[str, Any]:
+        conn = self._connect()
+        try:
+            case_row = conn.execute("SELECT * FROM cases WHERE id = ?", (case_id,)).fetchone()
+            if not case_row:
+                raise ServiceError(404, f"未找到求助会话: {case_id}")
+            if case_row["status"] != "DRAFTING":
+                raise ServiceError(409, "已提交的转介单不可修改草稿")
+
+            current = (
+                ReferralDraft.model_validate_json(case_row["draft_json"])
+                if case_row["draft_json"]
+                else ReferralDraft()
+            )
+            if patch.summary is not None:
+                current.summary = patch.summary.strip()
+            if patch.help_wanted is not None:
+                current.help_wanted.value = patch.help_wanted.strip()
+            if patch.life_impact is not None:
+                current.life_impact.value = patch.life_impact.strip()
+            if patch.contact_preference is not None:
+                current.contact_preference.value = patch.contact_preference.strip()
+            if patch.urgent_requested is not None:
+                current.urgent_contact_request.requested = patch.urgent_requested
+            if patch.urgent_quote is not None:
+                current.urgent_contact_request.quote = patch.urgent_quote.strip()
+
+            valid_labels = {
+                r["source_label"]
+                for r in conn.execute(
+                    "SELECT source_label FROM messages WHERE case_id = ? AND role = 'student'",
+                    (case_id,),
+                ).fetchall()
+            }
+            available_ids = {
+                r["id"] for r in conn.execute("SELECT id FROM slots WHERE is_booked = 0").fetchall()
+            }
+            validated, _ = validate_draft_against_context(
+                current,
+                valid_source_labels=valid_labels,
+                available_slot_ids=available_ids,
+                allow_student_edited=True,
+            )
+            now = _now_iso()
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                "UPDATE cases SET draft_json = ?, updated_at = ? WHERE id = ?",
+                (validated.model_dump_json(), now, case_id),
+            )
+            self._append_trace(conn, case_id, "draft_edited", "学生在提交前更新了求助草稿")
+            conn.execute("COMMIT")
+            return self._serialize_case(conn, case_id)
+        except Exception:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+    def confirm_booking(self, case_id: str, slot_id: str, request_id: str) -> dict[str, Any]:
+        conn = self._connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+
+            existing_by_req = conn.execute(
+                "SELECT * FROM bookings WHERE request_id = ?",
+                (request_id,),
+            ).fetchone()
+            if existing_by_req:
+                if existing_by_req["case_id"] == case_id and existing_by_req["slot_id"] == slot_id:
+                    conn.execute("COMMIT")
+                    return self._serialize_case(conn, case_id)
+                raise ServiceError(409, "请求 ID 已被其他预约参数占用")
+
+            case_row = conn.execute("SELECT * FROM cases WHERE id = ?", (case_id,)).fetchone()
+            if not case_row:
+                raise ServiceError(404, f"未找到求助会话: {case_id}")
+            if case_row["status"] != "DRAFTING":
+                raise ServiceError(409, "该求助已完成预约提交，请勿重复提交")
+            if not case_row["draft_json"]:
+                raise ServiceError(400, "请先填写求助信息并生成草稿后再确认预约")
+
+            slot_row = conn.execute("SELECT * FROM slots WHERE id = ?", (slot_id,)).fetchone()
+            if not slot_row:
+                raise ServiceError(404, f"未找到预约时段: {slot_id}")
+            if slot_row["is_booked"]:
+                raise ServiceError(409, "该预约时段已被占用，请选择其他时段")
+
+            booking_id = _new_id("bk")
+            now = _now_iso()
+            conn.execute(
+                """
+                INSERT INTO bookings (id, request_id, case_id, student_id, slot_id, status, confirmed_at)
+                VALUES (?, ?, ?, ?, ?, 'CONFIRMED', ?)
+                """,
+                (booking_id, request_id, case_id, case_row["student_id"], slot_id, now),
+            )
+            conn.execute("UPDATE slots SET is_booked = 1 WHERE id = ?", (slot_id,))
+            conn.execute(
+                """
+                UPDATE cases
+                SET status = 'SUBMITTED', selected_slot_id = ?, booking_request_id = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (slot_id, request_id, now, case_id),
+            )
+            slot_label = f"{slot_row['day_label']} ({slot_row['date_str']}) {slot_row['start_time']}–{slot_row['end_time']}"
+            self._append_trace(
+                conn,
+                case_id,
+                "booking_confirmed",
+                f"学生确认预约时段 {slot_label}，模拟预约服务写入回执 {booking_id}",
+                {
+                    "booking_id": booking_id,
+                    "request_id": request_id,
+                    "slot_id": slot_id,
+                    "slot_label": slot_label,
+                },
+            )
+            conn.execute("COMMIT")
+            return self._serialize_case(conn, case_id)
+        except Exception:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+    def list_staff_referrals(self) -> dict[str, Any]:
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                """
+                SELECT id, status FROM cases
+                WHERE status IN ('SUBMITTED', 'HANDED_OFF')
+                ORDER BY
+                    CASE status WHEN 'SUBMITTED' THEN 0 ELSE 1 END,
+                    updated_at DESC
+                """
+            ).fetchall()
+            referrals = [self._serialize_case(conn, r["id"]) for r in rows]
+            pending = [r for r in referrals if r["status"] == "SUBMITTED"]
+            handed_off = [r for r in referrals if r["status"] == "HANDED_OFF"]
+            return {
+                "pending_count": len(pending),
+                "handed_off_count": len(handed_off),
+                "pending": pending,
+                "handed_off": handed_off,
+                "all": referrals,
+            }
+        finally:
+            conn.close()
+
+    def confirm_handoff(self, case_id: str, staff_name: str, note: str = "") -> dict[str, Any]:
+        cleaned_staff = staff_name.strip()
+        if not cleaned_staff:
+            raise ServiceError(400, "请填写接手工作人员姓名")
+
+        conn = self._connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            case_row = conn.execute("SELECT * FROM cases WHERE id = ?", (case_id,)).fetchone()
+            if not case_row:
+                raise ServiceError(404, f"未找到转介单: {case_id}")
+
+            existing_handoff = conn.execute(
+                "SELECT * FROM handoffs WHERE case_id = ?",
+                (case_id,),
+            ).fetchone()
+            if existing_handoff:
+                conn.execute("COMMIT")
+                return self._serialize_case(conn, case_id)
+
+            if case_row["status"] != "SUBMITTED":
+                raise ServiceError(409, "该求助尚未完成预约提交，无法接手")
+
+            booking_row = conn.execute(
+                "SELECT * FROM bookings WHERE case_id = ?",
+                (case_id,),
+            ).fetchone()
+            if not booking_row:
+                raise ServiceError(409, "未找到对应的预约记录，无法完成接手")
+
+            handoff_id = _new_id("ho")
+            now = _now_iso()
+            conn.execute(
+                """
+                INSERT INTO handoffs (id, case_id, booking_id, staff_name, note, handed_off_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (handoff_id, case_id, booking_row["id"], cleaned_staff, note.strip(), now),
+            )
+            conn.execute(
+                "UPDATE cases SET status = 'HANDED_OFF', updated_at = ? WHERE id = ?",
+                (now, case_id),
+            )
+            self._append_trace(
+                conn,
+                case_id,
+                "staff_handed_off",
+                f"工作人员 {cleaned_staff} 确认接手，生成独立接手回执 {handoff_id}",
+                {
+                    "handoff_id": handoff_id,
+                    "booking_id": booking_row["id"],
+                    "staff_name": cleaned_staff,
+                    "note": note.strip(),
+                },
+            )
+            conn.execute("COMMIT")
+            return self._serialize_case(conn, case_id)
+        except Exception:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+    def _serialize_case(self, conn: sqlite3.Connection, case_id: str) -> dict[str, Any]:
+        case_row = conn.execute("SELECT * FROM cases WHERE id = ?", (case_id,)).fetchone()
+        if not case_row:
+            raise ServiceError(404, f"未找到求助会话: {case_id}")
+
+        student_row = conn.execute(
+            "SELECT * FROM students WHERE id = ?",
+            (case_row["student_id"],),
+        ).fetchone()
+        message_rows = conn.execute(
+            "SELECT * FROM messages WHERE case_id = ? ORDER BY created_at, rowid",
+            (case_id,),
+        ).fetchall()
+        booking_row = conn.execute(
+            """
+            SELECT b.*, s.counselor_name, s.day_label, s.date_str, s.start_time, s.end_time, s.channel
+            FROM bookings b
+            JOIN slots s ON s.id = b.slot_id
+            WHERE b.case_id = ?
+            """,
+            (case_id,),
+        ).fetchone()
+        handoff_row = conn.execute(
+            "SELECT * FROM handoffs WHERE case_id = ?",
+            (case_id,),
+        ).fetchone()
+        trace_rows = conn.execute(
+            "SELECT * FROM trace_events WHERE case_id = ? ORDER BY id ASC",
+            (case_id,),
+        ).fetchall()
+        avail_slot_rows = conn.execute(
+            "SELECT * FROM slots WHERE is_booked = 0 ORDER BY date_str, start_time"
+        ).fetchall()
+
+        draft = json.loads(case_row["draft_json"]) if case_row["draft_json"] else None
+        booking = (
+            {
+                "id": booking_row["id"],
+                "request_id": booking_row["request_id"],
+                "slot_id": booking_row["slot_id"],
+                "slot_label": f"{booking_row['day_label']} ({booking_row['date_str']}) {booking_row['start_time']}–{booking_row['end_time']}",
+                "counselor_name": booking_row["counselor_name"],
+                "channel": booking_row["channel"],
+                "status": booking_row["status"],
+                "confirmed_at": booking_row["confirmed_at"],
+            }
+            if booking_row
+            else None
+        )
+        handoff = (
+            {
+                "id": handoff_row["id"],
+                "booking_id": handoff_row["booking_id"],
+                "staff_name": handoff_row["staff_name"],
+                "note": handoff_row["note"],
+                "handed_off_at": handoff_row["handed_off_at"],
+            }
+            if handoff_row
+            else None
+        )
+
+        return {
+            "id": case_row["id"],
+            "status": case_row["status"],
+            "status_label": STATUS_LABELS[case_row["status"]],
+            "created_at": case_row["created_at"],
+            "updated_at": case_row["updated_at"],
+            "student": dict(student_row),
+            "messages": [dict(m) for m in message_rows],
+            "draft": draft,
+            "available_slots": [_format_slot(s) for s in avail_slot_rows],
+            "booking": booking,
+            "handoff": handoff,
+            "trace_events": [
+                {
+                    "id": t["id"],
+                    "event_type": t["event_type"],
+                    "summary": t["summary"],
+                    "payload": json.loads(t["payload_json"]),
+                    "created_at": t["created_at"],
+                }
+                for t in trace_rows
+            ],
+        }
