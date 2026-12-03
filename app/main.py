@@ -3,12 +3,14 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from app.config import Settings, load_settings
 from app.llm import LLMError
+from app.media import MAX_MEDIA_BYTES, MEDIA_TYPES, validate_media
 from app.schemas import (
     ConfirmBookingRequest,
     ConfirmHandoffRequest,
@@ -25,7 +27,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     resolved_settings = settings or load_settings()
     service = CampusSupportService(resolved_settings)
 
-    app = FastAPI(title="高校求助与转介 Agent（PR 1）", version="0.1.0")
+    app = FastAPI(title="高校求助与转介 Agent", version="0.1.0")
     app.state.settings = resolved_settings
     app.state.service = service
 
@@ -91,6 +93,39 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
         except LLMError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    @app.post("/api/cases/{case_id}/messages/media")
+    async def post_media_message(case_id: str, request: Request) -> dict[str, Any]:
+        content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+        if content_type not in MEDIA_TYPES:
+            raise HTTPException(status_code=415, detail="请发送 WAV、PNG 或 JPEG 文件")
+        data = bytearray()
+        async for chunk in request.stream():
+            if len(data) + len(chunk) > MAX_MEDIA_BYTES:
+                raise HTTPException(status_code=413, detail="单条附件不能超过 4 MiB")
+            data.extend(chunk)
+        try:
+            media = validate_media(content_type, bytes(data))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        try:
+            return await run_in_threadpool(service.submit_student_message, case_id, "", media=media)
+        except ServiceError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+        except LLMError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    @app.get("/api/cases/{case_id}/messages/{source_label}/media")
+    def get_message_media(case_id: str, source_label: str) -> Response:
+        try:
+            media = service.get_message_media(case_id, source_label)
+        except ServiceError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+        return Response(
+            media.data,
+            media_type=media.content_type,
+            headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
+        )
 
     @app.patch("/api/cases/{case_id}/draft")
     def patch_draft(case_id: str, payload: UpdateDraftRequest) -> dict[str, Any]:

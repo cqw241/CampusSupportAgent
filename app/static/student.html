@@ -13,7 +13,7 @@
           <div class="brand-mark" aria-hidden="true">心</div>
           <div>
             <h1 class="brand-title">高校心理支持 · 求助与转介</h1>
-            <p class="brand-sub">PR 1 纯文字求助、模拟预约与人工接手</p>
+            <p class="brand-sub">多模态求助、模拟预约与人工接手</p>
           </div>
         </div>
 
@@ -78,7 +78,7 @@
           <div class="card-header">
             <div>
               <h2 class="card-title">求助表达</h2>
-              <p class="card-subtitle">用文字说明你近期的困扰与联系偏好，可分多条补充</p>
+              <p class="card-subtitle">可以用文字、语音或图片分条补充，也可以发消息更正</p>
             </div>
             <span id="modelTag" class="mono hint-text"></span>
           </div>
@@ -113,10 +113,21 @@
                   class="textarea-input"
                   placeholder="在这里写下你想说的内容，比如最近发生了什么、对生活或学习有什么影响、希望什么时候以及用什么方式联系你……"
                   rows="4"
-                  required
+                  maxlength="4000"
+                  aria-label="文字求助内容"
                 ></textarea>
+                <div class="composer-tools">
+                  <button id="recordBtn" type="button" class="btn" aria-pressed="false">录制语音</button>
+                  <button id="pickImageBtn" type="button" class="btn">选择图片</button>
+                  <input id="imageInput" class="hidden" type="file" accept="image/png,image/jpeg" aria-label="选择求助图片" />
+                  <span class="hint-text">语音最长 30 秒 · PNG/JPEG 单张不超过 4 MiB</span>
+                </div>
+                <div id="attachmentPreview" class="attachment-preview hidden">
+                  <div id="previewMedia"></div>
+                  <button id="removeMediaBtn" type="button" class="btn btn-sm">移除附件</button>
+                </div>
                 <div class="composer-footer">
-                  <span id="composerHint" class="hint-text">发送后由 Agent 整理草稿并查询空档，不会直接预约。</span>
+                  <span id="composerHint" class="hint-text" role="status" aria-atomic="true"></span>
                   <button id="sendMessageBtn" type="submit" class="btn btn-primary">
                     发送并整理草稿
                   </button>
@@ -145,7 +156,7 @@
             <div class="card-body">
               <div id="draftEmpty" class="empty-state">
                 <h3>尚未生成求助草稿</h3>
-                <p>在左侧发送求助文字后，这里会整理出可核对的草稿要点与可选预约时段。</p>
+                <p>发送求助消息后，这里会显示草稿要点与可选预约时段。</p>
               </div>
 
               <div id="draftView" class="hidden"></div>

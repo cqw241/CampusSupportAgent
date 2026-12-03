@@ -130,6 +130,12 @@ CREATE TABLE IF NOT EXISTS messages (
     UNIQUE(case_id, source_label)
 );
 
+CREATE TABLE IF NOT EXISTS message_media (
+    message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+    content_type TEXT NOT NULL,
+    data BLOB NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS bookings (
     id TEXT PRIMARY KEY,
     request_id TEXT NOT NULL UNIQUE,
