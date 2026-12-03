@@ -123,6 +123,8 @@ $case.trace_events | Where-Object event_type -eq "draft_validated" | ConvertTo-J
 
 该样本合计 20,593 tokens、112,909 ms。学生端刷新后回放了 M2 并查看了 M3，工作人员端刷新后从字段定位 M2、M4，回放了 M2 并打开了 M3 原图。学生确认后仅登记了一条周五预约，工作人员确认接手后，学生端仍能从联系偏好追溯 M4。
 
+另用仓库原始 WAV 和 PNG 单独复验了更正轮。联系偏好只引用 M4，推荐周五 10:00，生活影响引用 M2 供学生核对。该轮两次请求共返回 5,436 tokens，用时 29,649 ms。
+
 `GET /api/cases/{case_id}` 的 `trace_events` 记录模型、每轮总耗时和每次调用的原始 `usage`。该样本的附件调用返回了 `audio_tokens`（每次 135）和 `image_tokens`（每次 302，自图片轮开始）。已保存的附件会随后续模型轮次再次提供，便于按同一来源处理更正。
 
 ### 纯文字预约与接手回归
