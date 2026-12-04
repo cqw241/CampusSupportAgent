@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from contextlib import closing
 from pathlib import Path
+from sqlite3 import connect
 
 from fastapi.testclient import TestClient
 
@@ -177,3 +179,88 @@ def test_full_normal_flow_and_persistence(tmp_path: Path) -> None:
     assert reloaded_staff["pending_count"] == 0
     assert reloaded_staff["handed_off_count"] == 1
     assert reloaded_staff["handed_off"][0]["id"] == case_id
+
+
+def test_booking_conflict_requires_fresh_confirmation(tmp_path: Path, monkeypatch) -> None:
+    db_path = tmp_path / "conflict.db"
+    client = TestClient(create_app(_make_settings(db_path)))
+    first_slot, alternative = "slot-wed-1920", "slot-wed-1950"
+
+    def prepare_case(student_id: str) -> str:
+        created = client.post("/api/cases", json={"student_id": student_id})
+        assert created.status_code == 201
+        case_id = created.json()["id"]
+        drafted = client.post(
+            f"/api/cases/{case_id}/messages",
+            json={"content": "我想找老师聊聊。周三方便，请先发站内消息。"},
+        )
+        assert drafted.status_code == 200
+        assert drafted.json()["draft"]["recommended_slot_ids"][0] == first_slot
+        return case_id
+
+    def confirm(case_id: str, slot_id: str, request_id: str):
+        return client.post(
+            f"/api/cases/{case_id}/confirm-booking",
+            json={"slot_id": slot_id, "request_id": request_id},
+        )
+
+    def demo_bookings() -> list[tuple[str, str, str]]:
+        with closing(connect(db_path)) as conn:
+            return conn.execute(
+                "SELECT case_id, slot_id, request_id FROM bookings WHERE student_id = ?",
+                ("stu-01",),
+            ).fetchall()
+
+    demo = prepare_case("stu-01")
+    edited = client.patch(
+        f"/api/cases/{demo}/draft",
+        json={"contact_preference": "周三晚上方便，请先发站内消息。"},
+    )
+    assert edited.status_code == 200
+    assert first_slot in {slot["id"] for slot in edited.json()["available_slots"]}
+    other = prepare_case("stu-02")
+    assert confirm(other, first_slot, "other-first").status_code == 200
+
+    def unexpected_model_call(*args, **kwargs):
+        raise AssertionError("明确的时段冲突应由执行层直接查询")
+
+    monkeypatch.setattr("app.service.run_agent_turn", unexpected_model_call)
+    response = confirm(demo, first_slot, "demo-first")
+    assert response.status_code == 409
+    detail = response.json()["detail"]
+    assert detail["code"] == "slot_conflict"
+    conflict = detail["case"]
+    assert conflict["status"] == "DRAFTING"
+    assert conflict["booking"] is None
+    assert conflict["draft"]["recommended_slot_ids"] == [alternative]
+    assert first_slot not in {slot["id"] for slot in conflict["available_slots"]}
+    assert alternative in {slot["id"] for slot in conflict["available_slots"]}
+    attempt, occupied, query = conflict["trace_events"][-3:]
+    assert attempt["event_type"] == "student_confirmed_slot"
+    assert occupied["event_type"] == "booking_conflict"
+    assert occupied["payload"]["slot_id"] == first_slot
+    assert query["event_type"] == "tool_query_slots"
+    assert query["payload"]["arguments"] == {"preferred_day": "周三", "time_window": "晚上"}
+    assert query["payload"]["slot_ids"] == [alternative]
+    assert client.get(f"/api/cases/{demo}").json()["trace_events"][-1] == query
+    assert demo_bookings() == []
+
+    submitted = confirm(demo, alternative, "demo-second")
+    assert submitted.status_code == 200
+    case = submitted.json()
+    assert case["status"] == "SUBMITTED"
+    second_confirmation, receipt = case["trace_events"][-2:]
+    assert second_confirmation["event_type"] == "student_confirmed_slot"
+    assert second_confirmation["payload"]["slot_id"] == alternative
+    assert receipt["event_type"] == "booking_confirmed"
+    assert receipt["payload"]["booking_id"] == case["booking"]["id"]
+    assert confirm(demo, alternative, "demo-second").status_code == 200
+    assert demo_bookings() == [(demo, alternative, "demo-second")]
+
+    handed_off = client.post(
+        f"/api/staff/referrals/{demo}/handoff", json={"staff_name": "验收老师"}
+    )
+    assert handed_off.status_code == 200
+    assert handed_off.json()["status"] == "HANDED_OFF"
+    assert handed_off.json()["handoff"]["booking_id"] == case["booking"]["id"]
+    assert demo_bookings() == [(demo, alternative, "demo-second")]

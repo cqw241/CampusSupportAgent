@@ -200,6 +200,7 @@
               <p class="slot-notice">
                 请先核对上方草稿，再点选一个方便沟通的时段并点击确认。确认后将向模拟预约服务写入唯一预约记录并提交给工作人员。
               </p>
+              <p id="slotConflictNotice" class="slot-notice hidden" role="alert"></p>
               <div id="slotGrid" class="slot-grid"></div>
               <button id="confirmBookingBtn" type="button" class="btn btn-primary btn-lg" disabled>
                 请选择一个预约时段
@@ -219,12 +220,12 @@
 
             <div class="card-body">
               <div id="receiptBody"></div>
-              <details id="studentTraceDetails" class="trace-details">
-                <summary>展开服务端执行轨迹</summary>
-                <ol id="studentTraceList" class="trace-list"></ol>
-              </details>
             </div>
           </section>
+          <details id="studentTraceDetails" class="card card-body trace-details hidden">
+            <summary>展开服务端执行轨迹</summary>
+            <ol id="studentTraceList" class="trace-list"></ol>
+          </details>
         </div>
       </div>
     </main>

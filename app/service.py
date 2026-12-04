@@ -9,7 +9,7 @@ from typing import Any
 
 from app.config import Settings
 from app.db import init_db, open_connection
-from app.llm import LLMError, run_agent_turn
+from app.llm import LLMError, run_agent_turn, slot_query_preferences
 from app.media import MAX_CASE_MEDIA_BYTES, MessageMedia
 from app.schemas import FIELD_LABELS, ReferralDraft, UpdateDraftRequest, validate_draft_against_context
 
@@ -25,6 +25,12 @@ class ServiceError(Exception):
         super().__init__(detail)
         self.status_code = status_code
         self.detail = detail
+
+
+class BookingSlotConflict(ServiceError):
+    def __init__(self, case: dict[str, Any]):
+        super().__init__(409, "该预约时段已被占用，请重新选择并确认")
+        self.case = case
 
 
 def _now_iso() -> str:
@@ -53,12 +59,12 @@ def _time_window_match(start_time: str, time_window: str | None) -> bool:
     if not time_window:
         return True
     hour = int(start_time.split(":")[0])
+    if "晚" in time_window:
+        return hour >= 18
     if "上" in time_window or "早" in time_window:
         return hour < 12
     if "下" in time_window:
         return 12 <= hour < 18
-    if "晚" in time_window:
-        return hour >= 18
     return True
 
 
@@ -127,6 +133,13 @@ class CampusSupportService:
             return slots
         finally:
             conn.close()
+
+    def _query_available_slots(
+        self, preferred_day: str | None, time_window: str | None
+    ) -> list[dict[str, Any]]:
+        return self.list_slots(
+            available_only=True, preferred_day=preferred_day, time_window=time_window
+        )
 
     def list_bookings(self) -> list[dict[str, Any]]:
         conn = self._connect()
@@ -307,20 +320,13 @@ class CampusSupportService:
         history.append({"role": "student", "source_label": source_label, "content": cleaned, "media": media})
 
         # 模型与只读工具调用在数据库写事务外执行，避免长时间持锁
-        def query_slots_tool(preferred_day: str | None, time_window: str | None) -> list[dict[str, Any]]:
-            return self.list_slots(
-                available_only=True,
-                preferred_day=preferred_day,
-                time_window=time_window,
-            )
-
         started = perf_counter()
         try:
             turn_result = run_agent_turn(
                 settings=self.settings,
                 student=student,
                 messages_history=history,
-                query_slots_fn=query_slots_tool,
+                query_slots_fn=self._query_available_slots,
             )
         except LLMError as exc:
             trace_conn = self._connect()
@@ -504,6 +510,39 @@ class CampusSupportService:
         finally:
             conn.close()
 
+    def _refresh_slots_after_conflict(
+        self, conn: sqlite3.Connection, case_row: sqlite3.Row, confirmation: dict[str, Any]
+    ) -> None:
+        case_id = case_row["id"]
+        self._append_trace(
+            conn, case_id, "booking_conflict",
+            f"{confirmation['slot_label']} 已被占用", confirmation,
+        )
+        draft = ReferralDraft.model_validate_json(case_row["draft_json"])
+        preferred_day, time_window = slot_query_preferences(draft.contact_preference.value)
+        slots = self._query_available_slots(preferred_day, time_window)
+        slot_ids = [slot["id"] for slot in slots]
+        draft.recommended_slot_ids = slot_ids
+        conn.execute(
+            """
+            UPDATE cases
+            SET draft_json = ?, selected_slot_id = NULL, booking_request_id = NULL, updated_at = ?
+            WHERE id = ?
+            """,
+            (draft.model_dump_json(), _now_iso(), case_id),
+        )
+        self._append_trace(
+            conn, case_id, "tool_query_slots",
+            f"时段冲突后按当前联系偏好重新查询，返回 {len(slot_ids)} 个匹配空档",
+            {
+                "tool": "query_available_slots",
+                "reason": "slot_conflict",
+                "arguments": {"preferred_day": preferred_day, "time_window": time_window},
+                "result_count": len(slot_ids),
+                "slot_ids": slot_ids,
+            },
+        )
+
     def confirm_booking(self, case_id: str, slot_id: str, request_id: str) -> dict[str, Any]:
         conn = self._connect()
         try:
@@ -530,8 +569,17 @@ class CampusSupportService:
             slot_row = conn.execute("SELECT * FROM slots WHERE id = ?", (slot_id,)).fetchone()
             if not slot_row:
                 raise ServiceError(404, f"未找到预约时段: {slot_id}")
+            slot_label = _format_slot(slot_row)["label"]
+            confirmation = {"request_id": request_id, "slot_id": slot_id, "slot_label": slot_label}
+            self._append_trace(
+                conn, case_id, "student_confirmed_slot",
+                f"学生确认预约时段 {slot_label}", confirmation,
+            )
             if slot_row["is_booked"]:
-                raise ServiceError(409, "该预约时段已被占用，请选择其他时段")
+                self._refresh_slots_after_conflict(conn, case_row, confirmation)
+                refreshed_case = self._serialize_case(conn, case_id)
+                conn.execute("COMMIT")
+                raise BookingSlotConflict(refreshed_case)
 
             booking_id = _new_id("bk")
             now = _now_iso()
@@ -551,18 +599,12 @@ class CampusSupportService:
                 """,
                 (slot_id, request_id, now, case_id),
             )
-            slot_label = f"{slot_row['day_label']} ({slot_row['date_str']}) {slot_row['start_time']}–{slot_row['end_time']}"
             self._append_trace(
                 conn,
                 case_id,
                 "booking_confirmed",
-                f"学生确认预约时段 {slot_label}，模拟预约服务写入回执 {booking_id}",
-                {
-                    "booking_id": booking_id,
-                    "request_id": request_id,
-                    "slot_id": slot_id,
-                    "slot_label": slot_label,
-                },
+                f"模拟预约服务已登记 {slot_label}，写入回执 {booking_id}",
+                {**confirmation, "booking_id": booking_id},
             )
             conn.execute("COMMIT")
             return self._serialize_case(conn, case_id)

@@ -57,11 +57,13 @@ const el = {
   saveDraftBtn: document.getElementById("saveDraftBtn"),
   slotCard: document.getElementById("slotCard"),
   availableSlotCount: document.getElementById("availableSlotCount"),
+  slotConflictNotice: document.getElementById("slotConflictNotice"),
   slotGrid: document.getElementById("slotGrid"),
   confirmBookingBtn: document.getElementById("confirmBookingBtn"),
   receiptCard: document.getElementById("receiptCard"),
   receiptStatusBadge: document.getElementById("receiptStatusBadge"),
   receiptBody: document.getElementById("receiptBody"),
+  studentTraceDetails: document.getElementById("studentTraceDetails"),
   studentTraceList: document.getElementById("studentTraceList"),
 };
 
@@ -86,7 +88,13 @@ async function apiFetch(url, options = {}) {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data.detail || `请求失败 (HTTP ${res.status})`);
+    const detail = data.detail;
+    const message = typeof detail === "string" ? detail : detail?.message;
+    const error = new Error(message || `请求失败 (HTTP ${res.status})`);
+    if (res.status === 409 && detail?.code === "slot_conflict") {
+      error.slotConflictCase = detail.case;
+    }
+    throw error;
   }
   return data;
 }
@@ -287,8 +295,19 @@ function renderSlotsOrReceipts(c) {
     }
 
     el.slotCard.classList.remove("hidden");
-    const slots = c.available_slots || [];
     const recommended = new Set(c.draft.recommended_slot_ids || []);
+    const latestUpdate = (c.trace_events || []).findLast((event) =>
+      ["booking_conflict", "draft_edited", "draft_validated"].includes(event.event_type)
+    );
+    const conflict = latestUpdate?.event_type === "booking_conflict" ? latestUpdate : null;
+    const slots = [...(c.available_slots || [])];
+    if (conflict) {
+      slots.sort((a, b) => Number(recommended.has(b.id)) - Number(recommended.has(a.id)));
+    }
+    el.slotConflictNotice.classList.toggle("hidden", !conflict);
+    el.slotConflictNotice.textContent = conflict
+      ? `${conflict.summary}。${slots.length ? "请重新选择时段并确认。" : "当前暂无可预约空档。"}`
+      : "";
     el.availableSlotCount.textContent = `可选 ${slots.length} 个空档`;
 
     if (state.selectedSlotId && !slots.some((s) => s.id === state.selectedSlotId)) {
@@ -401,8 +420,12 @@ function renderSlotsOrReceipts(c) {
     <hr class="receipt-divider" />
     ${handoffHtml}
   `;
+}
 
-  el.studentTraceList.innerHTML = (c.trace_events || [])
+function renderTrace(c) {
+  const events = c.trace_events || [];
+  el.studentTraceDetails.classList.toggle("hidden", events.length === 0);
+  el.studentTraceList.innerHTML = events
     .map(
       (t) => `
         <li class="trace-item">
@@ -425,6 +448,7 @@ function renderAll() {
   renderComposer();
   renderDraft(state.activeCase);
   renderSlotsOrReceipts(state.activeCase);
+  renderTrace(state.activeCase);
 }
 
 function renderComposer() {
@@ -697,7 +721,7 @@ el.draftEditForm.addEventListener("submit", async (e) => {
 
 el.slotGrid.addEventListener("click", (e) => {
   const card = e.target.closest(".slot-card");
-  if (!card || !state.activeCase) return;
+  if (!card || !state.activeCase || state.isBusy) return;
   const slotId = card.dataset.slotId;
   if (state.selectedSlotId !== slotId) {
     state.selectedSlotId = slotId;
@@ -731,8 +755,15 @@ el.confirmBookingBtn.addEventListener("click", async () => {
     state.isEditingDraft = false;
     renderAll();
   } catch (err) {
-    showError(err.message);
-    renderSlotsOrReceipts(state.activeCase);
+    if (err.slotConflictCase) {
+      state.activeCase = err.slotConflictCase;
+      state.selectedSlotId = null;
+      state.pendingRequestKey = null;
+      renderAll();
+    } else {
+      showError(err.message);
+      renderSlotsOrReceipts(state.activeCase);
+    }
   } finally {
     setBusy(false);
   }
