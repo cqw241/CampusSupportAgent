@@ -4,6 +4,7 @@ from contextlib import closing
 from pathlib import Path
 from sqlite3 import connect
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.config import Settings, _parse_env_file, load_settings
@@ -264,3 +265,163 @@ def test_booking_conflict_requires_fresh_confirmation(tmp_path: Path, monkeypatc
     assert handed_off.json()["status"] == "HANDED_OFF"
     assert handed_off.json()["handoff"]["booking_id"] == case["booking"]["id"]
     assert demo_bookings() == [(demo, alternative, "demo-second")]
+
+
+def _prepare_booking(client: TestClient, student_id: str = "stu-01") -> str:
+    created = client.post("/api/cases", json={"student_id": student_id})
+    assert created.status_code == 201
+    case_url = f"/api/cases/{created.json()['id']}"
+    drafted = client.post(
+        f"{case_url}/messages", json={"content": "我想找老师聊聊。周三晚上方便。"}
+    )
+    assert drafted.status_code == 200
+    return case_url
+
+
+def _booking_rows(db_path: Path, case_id: str) -> list[tuple[str, str, str, str]]:
+    with closing(connect(db_path)) as conn:
+        return conn.execute(
+            "SELECT id, request_id, slot_id, confirmed_at FROM bookings WHERE case_id = ?",
+            (case_id,),
+        ).fetchall()
+
+
+def test_booking_timeout_recovers_committed_receipt(tmp_path: Path, monkeypatch) -> None:
+    db_path = tmp_path / "receipt-timeout.db"
+    monkeypatch.setenv("MOCK_LLM", "1")
+    monkeypatch.setenv("CAMPUS_DB_PATH", str(db_path))
+    monkeypatch.setenv("CAMPUS_BOOKING_TIMEOUT_AFTER_COMMIT", "1")
+    settings = load_settings(env_path=tmp_path / "absent.env")
+    client = TestClient(create_app(settings))
+    case_url = _prepare_booking(client)
+    case_id = case_url.rsplit("/", 1)[1]
+    confirmation = {"slot_id": "slot-wed-1920", "request_id": "receipt-timeout"}
+    result = client.post(f"{case_url}/confirm-booking", json=confirmation)
+    assert result.status_code == 200
+    pending = result.json()
+    assert pending["status"] == "BOOKING_PENDING"
+    assert pending["status_label"] == "确认结果中"
+    assert pending["booking"] is None
+    assert pending["pending_booking"]["request_id"] == confirmation["request_id"]
+    assert client.get("/api/staff/referrals").json()["pending_count"] == 0
+
+    rows = _booking_rows(db_path, case_id)
+    [(booking_id, request_id, slot_id, confirmed_at)] = rows
+    assert (request_id, slot_id) == (confirmation["request_id"], confirmation["slot_id"])
+    with closing(connect(db_path)) as conn:
+        assert conn.execute(
+            "SELECT booking_request_id, selected_slot_id FROM cases WHERE id = ?", (case_id,)
+        ).fetchone() == (request_id, slot_id)
+
+    reloaded = TestClient(create_app(settings))
+    assert reloaded.get(case_url).json()["status"] == "BOOKING_PENDING"
+    recovered = reloaded.post(f"{case_url}/recover-booking")
+    assert recovered.status_code == 200
+    submitted = recovered.json()
+    assert submitted["status"] == "SUBMITTED"
+    assert submitted["booking"]["id"] == booking_id
+    assert submitted["booking"]["confirmed_at"] == confirmed_at
+    attempt, timeout, lookup, receipt = submitted["trace_events"][-4:]
+    assert [event["event_type"] for event in (attempt, timeout, lookup, receipt)] == [
+        "student_confirmed_slot", "booking_timeout", "booking_lookup", "booking_confirmed",
+    ]
+    assert all(event["payload"]["request_id"] == request_id for event in (attempt, timeout, lookup, receipt))
+    assert lookup["payload"]["outcome"] == "registered"
+    assert receipt["payload"]["booking_id"] == booking_id
+    assert receipt["payload"]["confirmed_at"] == confirmed_at
+    assert reloaded.post(f"{case_url}/confirm-booking", json=confirmation).json() == submitted
+    assert reloaded.post(f"{case_url}/recover-booking").json() == submitted
+
+    assert reloaded.get("/api/staff/referrals").json()["pending"][0]["id"] == case_id
+    handoff = reloaded.post(f"/api/staff/referrals/{case_id}/handoff", json={"staff_name": "验收老师"})
+    assert handoff.status_code == 200
+    assert handoff.json()["status"] == "HANDED_OFF"
+    assert handoff.json()["handoff"]["booking_id"] == booking_id
+    assert _booking_rows(db_path, case_id) == rows
+
+
+@pytest.mark.parametrize("slot_taken_during_timeout", [False, True])
+def test_booking_timeout_retries_only_after_definitive_miss(
+    tmp_path: Path, monkeypatch, slot_taken_during_timeout: bool
+) -> None:
+    db_path = tmp_path / "unwritten.db"
+    app = create_app(_make_settings(db_path))
+    service = app.state.service
+    client = TestClient(app)
+    case_url = _prepare_booking(client)
+    case_id = case_url.rsplit("/", 1)[1]
+    confirmation = {"slot_id": "slot-wed-1920", "request_id": "original-request"}
+    original_register = service._register_booking
+    original_lookup = service._lookup_booking
+    registrations = []
+    queries = []
+
+    def register(attempt_case_id, params):
+        if attempt_case_id == case_id and params["request_id"] == confirmation["request_id"]:
+            registrations.append({key: params[key] for key in confirmation})
+            with closing(connect(db_path)) as conn:
+                assert conn.execute(
+                    "SELECT selected_slot_id, booking_request_id FROM cases WHERE id = ?", (case_id,)
+                ).fetchone() == (confirmation["slot_id"], confirmation["request_id"])
+            if len(registrations) == 1:
+                raise TimeoutError("预约未写入")
+        return original_register(attempt_case_id, params)
+
+    def lookup(request_id):
+        queries.append(request_id)
+        if len(queries) == 1:
+            raise TimeoutError("暂时无法查询")
+        return original_lookup(request_id)
+
+    monkeypatch.setattr(service, "_register_booking", register)
+    monkeypatch.setattr(service, "_lookup_booking", lookup)
+    confirm_url = f"{case_url}/confirm-booking"
+    assert client.post(confirm_url, json=confirmation).json()["status"] == "BOOKING_PENDING"
+    assert _booking_rows(db_path, case_id) == []
+    assert client.patch(f"{case_url}/draft", json={"summary": "修改"}).status_code == 409
+    assert client.post(f"{case_url}/messages", json={"content": "补充"}).status_code == 409
+    assert client.post(
+        confirm_url, json={**confirmation, "slot_id": "slot-wed-1950"}
+    ).status_code == 409
+
+    duplicate = client.post(confirm_url, json=confirmation).json()
+    assert duplicate["status"] == "BOOKING_PENDING"
+    assert duplicate["pending_booking"]["request_id"] == confirmation["request_id"]
+    assert duplicate["trace_events"][-1]["payload"]["outcome"] == "unknown"
+    assert client.get(case_url).json()["pending_booking"] == duplicate["pending_booking"]
+    assert _booking_rows(db_path, case_id) == []
+    assert registrations == [confirmation]
+
+    if slot_taken_during_timeout:
+        other_case_url = _prepare_booking(client, "stu-02")
+        assert client.post(
+            f"{other_case_url}/confirm-booking",
+            json={**confirmation, "request_id": "other-request"},
+        ).json()["status"] == "SUBMITTED"
+
+    resolved = client.post(f"{case_url}/recover-booking").json()
+    assert registrations == [confirmation, confirmation]
+    assert queries == [confirmation["request_id"]] * 2
+    lookups = [t["payload"]["outcome"] for t in resolved["trace_events"] if t["event_type"] == "booking_lookup"]
+    assert lookups == ["unknown", "not_registered"]
+    assert sum(t["event_type"] == "student_confirmed_slot" for t in resolved["trace_events"]) == 1
+
+    if slot_taken_during_timeout:
+        assert resolved["status"] == "DRAFTING"
+        assert resolved["pending_booking"] is None
+        assert _booking_rows(db_path, case_id) == []
+        assert resolved["draft"]["recommended_slot_ids"] == ["slot-wed-1950"]
+        assert [t["event_type"] for t in resolved["trace_events"][-2:]] == [
+            "booking_conflict", "tool_query_slots",
+        ]
+        resolved = client.post(
+            confirm_url, json={"slot_id": "slot-wed-1950", "request_id": "new-confirmation"}
+        ).json()
+    else:
+        assert client.post(confirm_url, json=confirmation).json() == resolved
+        assert registrations == [confirmation, confirmation]
+
+    assert resolved["status"] == "SUBMITTED"
+    [(booking_id, request_id, _, _)] = _booking_rows(db_path, case_id)
+    assert resolved["booking"]["id"] == booking_id
+    assert request_id == ("new-confirmation" if slot_taken_during_timeout else confirmation["request_id"])

@@ -20,13 +20,13 @@
 3. **Agent Harness。** 执行层管理草稿、工具调用、学生确认和失败恢复。模型可提议查询空档，服务端校验草稿字段与来源 ID，并控制写入。百炼北京地域的模型文档列明支持 Function Calling，结构化输出列为不支持，因此由服务端校验应用所需字段。
 4. **预约与接手。** 学生确认具体时段后，模拟服务才尝试登记。发生冲突时重新查询，请学生确认新选项。用请求 ID 避免重复登记，以服务回执更新「已提交」，由工作人员的实际操作更新「人工已接手」。预约登记成功与人工接手分别记录。
 
-### PR 4 计划：预约已写入但回执超时
+### 预约回执超时恢复
 
 服务端在提交前保存学生已确认的时段和请求 ID。模拟预约服务用该 ID 幂等登记，并提供按 ID 查预约的接口。写入调用超时时，会话进入「确认结果中」，由服务端用同一 ID 查询已登记的结果。
 
 - **已登记。** 取回原预约记录和回执，沿用原预约 ID，将转介状态推进到「已提交」。
 - **明确未登记。** 使用同一请求 ID 和原确认参数重试。若返回时段冲突，走原有的重新选时与学生确认流程。
-- **结果仍未知。** 保持「确认结果中」，稍后继续查同一笔预约。人工接手状态由工作人员的实际操作更新。
+- **结果仍未知。** 保持「确认结果中」。学生端每 5 秒继续查询，刷新后由服务端读回原确认参数。人工接手状态由工作人员的实际操作更新。
 
 ## 三分钟演示
 
@@ -147,6 +147,35 @@ $case.trace_events | Where-Object event_type -eq "draft_validated" | ConvertTo-J
 6. 打开 [工作人员端](http://127.0.0.1:8000/staff)，找到林清禾的转介并接手。学生页应显示「人工已接手」。
 
 可用 `uv run pytest -q tests/test_flow.py -k booking_conflict` 重跑双学生场景。测试直接查询临时 SQLite 的 `bookings` 表，验证再次确认前后的记录。
+
+### 预约回执超时技术验收
+
+使用新的 SQLite 文件启动模拟服务。打开故障开关后，每笔新预约会先提交 SQLite 事务，再在返回回执前抛出超时。
+
+```powershell
+$env:MOCK_LLM = "1"
+$env:CAMPUS_DB_PATH = "data/pr4-timeout-$([guid]::NewGuid().ToString('N')).db"
+$env:CAMPUS_BOOKING_TIMEOUT_AFTER_COMMIT = "1"
+uv run uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+1. 在 [学生端](http://127.0.0.1:8000/) 新建求助，发送「我想找老师聊聊。周三晚上方便。」选择周三 19:20 并确认。页面先显示「确认结果中」，保留已选时段。刷新浏览器，或点击页面的刷新按钮。页面随后显示「已提交，等待人工接手」和预约回执号。
+2. 在 [工作人员端](http://127.0.0.1:8000/staff) 打开这条转介并接手。回到学生端刷新，核对「人工已接手」和独立的接手回执。
+3. 从学生页地址栏复制 `caseId`，在项目根目录的第二个 PowerShell 窗口运行以下命令。SQLite 应恰有一行，且其 `id` 和 `confirmed_at` 分别与回执轨迹中的 `booking_id` 和 `confirmed_at` 一致。确认、超时和查询轨迹携带同一个 `request_id`，查询结果为 `registered`，接手轨迹引用同一预约 ID。
+
+```powershell
+$caseId = "<学生页 caseId>"
+$dbPath = "<启动时使用的 SQLite 文件路径>"
+uv run python -c "import sqlite3,sys; db=sqlite3.connect(sys.argv[1]); print(db.execute('SELECT id, request_id, slot_id, confirmed_at FROM bookings WHERE case_id = ?', (sys.argv[2],)).fetchall())" $dbPath $caseId
+$case = Invoke-RestMethod "http://127.0.0.1:8000/api/cases/$caseId"
+$case.trace_events | Where-Object event_type -in @(
+  "student_confirmed_slot", "booking_timeout", "booking_lookup", "booking_confirmed", "staff_handed_off"
+) | ConvertTo-Json -Depth 6
+```
+
+用 `uv run pytest -q tests/test_flow.py -k booking_timeout` 重跑上述故障。测试在恢复前直接读 SQLite，保存原预约 ID 和时间，再核对重启后的回执、执行轨迹、重复提交和工作人员接手。同时覆盖查询暂时失败、明确未写入后用同一 ID 和时段重试，以及重试时发生冲突后重新选时。
+
+验收结束后，停止服务并在启动服务的终端运行 `Remove-Item Env:CAMPUS_BOOKING_TIMEOUT_AFTER_COMMIT`，关闭故障注入。
 
 ### 自动化测试
 

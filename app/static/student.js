@@ -121,11 +121,13 @@ function renderProgress(c) {
   el.stageDraft.className = "stage-step";
   el.stageSubmitted.className = "stage-step";
   el.stageHandedOff.className = "stage-step";
+  document.getElementById("stageBookingLabel").textContent =
+    c.status === "BOOKING_PENDING" ? c.status_label : "预约已登记";
 
   if (c.status === "DRAFTING") {
     el.stageDraft.classList.add("active");
     el.caseStatusBadge.className = "badge badge-draft";
-  } else if (c.status === "SUBMITTED") {
+  } else if (c.status === "SUBMITTED" || c.status === "BOOKING_PENDING") {
     el.stageDraft.classList.add("done");
     el.stageSubmitted.classList.add("active");
     el.caseStatusBadge.className = "badge badge-submitted";
@@ -192,7 +194,7 @@ function renderProfileAndMessages(c) {
 
   const locked = c.status !== "DRAFTING";
   el.composerSection.classList.toggle("hidden", locked);
-  el.lockedComposerNote.classList.toggle("hidden", !locked);
+  el.lockedComposerNote.classList.toggle("hidden", !locked || c.status === "BOOKING_PENDING");
 }
 
 function renderDraft(c) {
@@ -355,9 +357,19 @@ function renderSlotsOrReceipts(c) {
     return;
   }
 
-  // SUBMITTED or HANDED_OFF
   el.slotCard.classList.add("hidden");
   el.receiptCard.classList.remove("hidden");
+
+  if (c.status === "BOOKING_PENDING") {
+    const slot = escapeHtml(c.pending_booking.slot_label);
+    el.receiptStatusBadge.className = "badge badge-submitted";
+    el.receiptStatusBadge.textContent = c.status_label;
+    el.receiptBody.innerHTML = `
+      <p>已确认时段：${slot}</p>
+      <p class="hint-text">系统会继续查询这笔预约。刷新页面后仍可查看进度。</p>
+    `;
+    return;
+  }
 
   if (c.status === "HANDED_OFF") {
     el.receiptStatusBadge.className = "badge badge-handed-off";
@@ -519,8 +531,13 @@ async function createNewCase(studentId) {
   renderAll();
 }
 
-async function loadCase(caseId) {
-  const data = await apiFetch(`/api/cases/${encodeURIComponent(caseId)}`);
+function fetchCase(caseId, recoverBooking = false) {
+  const url = `/api/cases/${encodeURIComponent(caseId)}`;
+  return recoverBooking ? apiFetch(`${url}/recover-booking`, { method: "POST" }) : apiFetch(url);
+}
+
+async function loadCase(caseId, recoverBooking = false) {
+  const data = await fetchCase(caseId, recoverBooking);
   if (data.status !== "DRAFTING") setAttachment(null);
   state.activeCase = data;
   syncCaseUrl(data.id);
@@ -584,7 +601,7 @@ el.refreshBtn.addEventListener("click", async () => {
   clearError();
   setBusy(true);
   try {
-    await loadCase(state.activeCase.id);
+    await loadCase(state.activeCase.id, state.activeCase.status === "BOOKING_PENDING");
   } catch (err) {
     showError(err.message);
   } finally {
@@ -732,7 +749,7 @@ el.slotGrid.addEventListener("click", (e) => {
 });
 
 el.confirmBookingBtn.addEventListener("click", async () => {
-  if (!state.activeCase || !state.selectedSlotId || state.isBusy || state.recording || state.attachment) return;
+  if (state.activeCase?.status !== "DRAFTING" || !state.selectedSlotId || state.isBusy || state.recording || state.attachment) return;
   clearError();
   if (!state.pendingRequestKey) {
     const rand = crypto.randomUUID ? crypto.randomUUID().slice(0, 12) : `${Date.now()}`;
@@ -753,6 +770,8 @@ el.confirmBookingBtn.addEventListener("click", async () => {
     );
     state.activeCase = updated;
     state.isEditingDraft = false;
+    state.selectedSlotId = null;
+    state.pendingRequestKey = null;
     renderAll();
   } catch (err) {
     if (err.slotConflictCase) {
@@ -771,18 +790,24 @@ el.confirmBookingBtn.addEventListener("click", async () => {
 
 document.addEventListener("click", followEvidenceLink);
 
-// Gentle refresh while waiting for staff handoff
+let polling = false;
 window.setInterval(async () => {
-  if (document.hidden || state.isBusy || !state.activeCase) return;
-  if (state.activeCase.status !== "SUBMITTED") return;
+  const current = state.activeCase;
+  if (document.hidden || state.isBusy || polling || !current) return;
+  const recoverBooking = current.status === "BOOKING_PENDING";
+  if (!recoverBooking && current.status !== "SUBMITTED") return;
+  polling = true;
   try {
-    const latest = await apiFetch(`/api/cases/${encodeURIComponent(state.activeCase.id)}`);
-    if (latest.status !== state.activeCase.status || latest.updated_at !== state.activeCase.updated_at) {
+    const latest = await fetchCase(current.id, recoverBooking);
+    if (state.isBusy || state.activeCase !== current) return;
+    if (recoverBooking || latest.status !== current.status || latest.updated_at !== current.updated_at) {
       state.activeCase = latest;
       renderAll();
     }
   } catch {
     // ignore background polling error
+  } finally {
+    polling = false;
   }
 }, 5000);
 

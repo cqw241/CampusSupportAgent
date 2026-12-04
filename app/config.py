@@ -16,6 +16,7 @@ class Settings:
     dashscope_model: str
     db_path: Path
     mock_llm: bool = False
+    booking_timeout_after_commit: bool = False
 
 
 def _parse_env_file(env_path: Path) -> dict[str, str]:
@@ -94,4 +95,5 @@ def load_settings(env_path: Path | None = None) -> Settings:
         dashscope_model=model,
         db_path=db_path,
         mock_llm=_is_truthy(mock_raw),
+        booking_timeout_after_commit=_is_truthy(os.environ.get("CAMPUS_BOOKING_TIMEOUT_AFTER_COMMIT")),
     )

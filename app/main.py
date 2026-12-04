@@ -146,6 +146,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except ServiceError as exc:
             raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
+    @app.post("/api/cases/{case_id}/recover-booking")
+    def recover_booking(case_id: str) -> dict[str, Any]:
+        try:
+            return service.recover_booking(case_id)
+        except ServiceError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+
     @app.get("/api/staff/referrals")
     def staff_referrals() -> dict[str, Any]:
         return service.list_staff_referrals()
