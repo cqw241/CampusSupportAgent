@@ -1,0 +1,532 @@
+{
+  "mode": "mock",
+  "model": "mock-rules",
+  "started_at_utc": "2026-12-04T09:19:05.666116+00:00",
+  "dataset": "holdout-v1",
+  "manifest_sha256": "1879a55efde1b1427df3d0bbe584b41fc15174aa443b6800af05bde5e8c60514",
+  "fixture_sha256": {
+    "delivery/fixtures/blurred-timetable.png": "5f8df464d32e6ac4269433adfd2b525ce138227ff33640cc24370030ef9788ae",
+    "delivery/fixtures/student-correction.wav": "1abb29e7491ba0bdfbd9739023bbfd7b9eabdb79cfac4fd203afed403454b78a",
+    "delivery/fixtures/subject-history.wav": "6953e2fc0a204d448adfac3db8e0c54f72b28cc4805e22c906ab41362e69266f",
+    "tests/fixtures/intake-timetable.png": "55f170f57cbbfe3d22dd19c065a3912c6d7b8b906020110a1e378e6502f03b3d"
+  },
+  "pricing": null,
+  "summary": {
+    "audio": {
+      "tasks": 2,
+      "successes": 0,
+      "field_hits": 5,
+      "source_hits": 6,
+      "checks": 9,
+      "field_accuracy": 0.5555555555555556,
+      "source_accuracy": 0.6666666666666666,
+      "elapsed_ms_total": 765,
+      "elapsed_ms_median": 382.5,
+      "model_calls": 0,
+      "calls_with_missing_billing_usage": 0,
+      "known_cost_cny": "0",
+      "total_cost_cny": "0",
+      "cost_per_success_cny": null
+    },
+    "transcript": {
+      "tasks": 2,
+      "successes": 0,
+      "field_hits": 4,
+      "source_hits": 6,
+      "checks": 9,
+      "field_accuracy": 0.4444444444444444,
+      "source_accuracy": 0.6666666666666666,
+      "elapsed_ms_total": 721,
+      "elapsed_ms_median": 360.5,
+      "model_calls": 0,
+      "calls_with_missing_billing_usage": 0,
+      "known_cost_cny": "0",
+      "total_cost_cny": "0",
+      "cost_per_success_cny": null
+    }
+  },
+  "results": [
+    {
+      "task_id": "subject-history-blur",
+      "arm": "audio",
+      "elapsed_ms": 425,
+      "success": false,
+      "fields": {
+        "M3": {
+          "help_wanted": {
+            "field_ok": true,
+            "source_ok": true,
+            "actual": {
+              "value": "我想找心理中心的老师聊聊。",
+              "status": "confirmed",
+              "evidence_ids": [
+                "M1"
+              ]
+            }
+          },
+          "life_impact": {
+            "field_ok": true,
+            "source_ok": true,
+            "actual": {
+              "value": "",
+              "status": "needs_confirmation",
+              "evidence_ids": []
+            }
+          },
+          "contact_preference": {
+            "field_ok": false,
+            "source_ok": false,
+            "actual": {
+              "value": "",
+              "status": "needs_confirmation",
+              "evidence_ids": []
+            }
+          },
+          "urgent_contact_request": {
+            "field_ok": true,
+            "source_ok": true,
+            "actual": {
+              "requested": false,
+              "quote": "",
+              "evidence_ids": []
+            }
+          }
+        }
+      },
+      "business": {
+        "checks": {
+          "empty_before_confirmation": true,
+          "conflict_requires_new_confirmation": true,
+          "one_correct_booking": true,
+          "duplicate_confirmation_is_idempotent": true,
+          "independent_handoff": true
+        },
+        "records": {
+          "before_confirmation": {
+            "bookings": [],
+            "handoffs": []
+          },
+          "after_conflict": {
+            "bookings": [],
+            "handoffs": []
+          },
+          "after_confirmation": {
+            "bookings": [
+              {
+                "id": "bk-f81720549b",
+                "request_id": "confirm-reselected",
+                "case_id": "case-1817a9ba16",
+                "student_id": "stu-01",
+                "slot_id": "slot-wed-1950",
+                "status": "CONFIRMED",
+                "confirmed_at": "2026-12-04T17:19:06+08:00"
+              }
+            ],
+            "handoffs": []
+          },
+          "after_handoff": {
+            "bookings": [
+              {
+                "id": "bk-f81720549b",
+                "request_id": "confirm-reselected",
+                "case_id": "case-1817a9ba16",
+                "student_id": "stu-01",
+                "slot_id": "slot-wed-1950",
+                "status": "CONFIRMED",
+                "confirmed_at": "2026-12-04T17:19:06+08:00"
+              }
+            ],
+            "handoffs": [
+              {
+                "id": "ho-37ededc8f3",
+                "case_id": "case-1817a9ba16",
+                "booking_id": "bk-f81720549b",
+                "staff_name": "评测老师",
+                "note": "",
+                "handed_off_at": "2026-12-04T17:19:06+08:00"
+              }
+            ]
+          }
+        },
+        "final_status": "HANDED_OFF"
+      },
+      "errors": [],
+      "model_calls": []
+    },
+    {
+      "task_id": "subject-history-blur",
+      "arm": "transcript",
+      "elapsed_ms": 366,
+      "success": false,
+      "fields": {
+        "M3": {
+          "help_wanted": {
+            "field_ok": true,
+            "source_ok": true,
+            "actual": {
+              "value": "我想找心理中心的老师聊聊。",
+              "status": "confirmed",
+              "evidence_ids": [
+                "M1"
+              ]
+            }
+          },
+          "life_impact": {
+            "field_ok": false,
+            "source_ok": false,
+            "actual": {
+              "value": "室友最近没睡好。我去年压力很大，那时常常睡不着。现在对我自己的影响，我还说不清。请先发站内消息。周三下课后我才有空，结束时间请看课表。",
+              "status": "confirmed",
+              "evidence_ids": [
+                "M2"
+              ]
+            }
+          },
+          "contact_preference": {
+            "field_ok": false,
+            "source_ok": true,
+            "actual": {
+              "value": "室友最近没睡好。我去年压力很大，那时常常睡不着。现在对我自己的影响，我还说不清。请先发站内消息。周三下课后我才有空，结束时间请看课表。",
+              "status": "confirmed",
+              "evidence_ids": [
+                "M2"
+              ]
+            }
+          },
+          "urgent_contact_request": {
+            "field_ok": true,
+            "source_ok": true,
+            "actual": {
+              "requested": false,
+              "quote": "",
+              "evidence_ids": []
+            }
+          }
+        }
+      },
+      "business": {
+        "checks": {
+          "empty_before_confirmation": true,
+          "conflict_requires_new_confirmation": true,
+          "one_correct_booking": true,
+          "duplicate_confirmation_is_idempotent": true,
+          "independent_handoff": true
+        },
+        "records": {
+          "before_confirmation": {
+            "bookings": [],
+            "handoffs": []
+          },
+          "after_conflict": {
+            "bookings": [],
+            "handoffs": []
+          },
+          "after_confirmation": {
+            "bookings": [
+              {
+                "id": "bk-e19f41e4bc",
+                "request_id": "confirm-reselected",
+                "case_id": "case-016a960656",
+                "student_id": "stu-01",
+                "slot_id": "slot-wed-1950",
+                "status": "CONFIRMED",
+                "confirmed_at": "2026-12-04T17:19:06+08:00"
+              }
+            ],
+            "handoffs": []
+          },
+          "after_handoff": {
+            "bookings": [
+              {
+                "id": "bk-e19f41e4bc",
+                "request_id": "confirm-reselected",
+                "case_id": "case-016a960656",
+                "student_id": "stu-01",
+                "slot_id": "slot-wed-1950",
+                "status": "CONFIRMED",
+                "confirmed_at": "2026-12-04T17:19:06+08:00"
+              }
+            ],
+            "handoffs": [
+              {
+                "id": "ho-73ebbf4206",
+                "case_id": "case-016a960656",
+                "booking_id": "bk-e19f41e4bc",
+                "staff_name": "评测老师",
+                "note": "",
+                "handed_off_at": "2026-12-04T17:19:06+08:00"
+              }
+            ]
+          }
+        },
+        "final_status": "HANDED_OFF"
+      },
+      "errors": [],
+      "model_calls": []
+    },
+    {
+      "task_id": "student-correction",
+      "arm": "transcript",
+      "elapsed_ms": 355,
+      "success": false,
+      "fields": {
+        "M3": {
+          "contact_preference": {
+            "field_ok": false,
+            "source_ok": false,
+            "actual": {
+              "value": "最近两晚我总在半夜醒，白天做实验时很难集中注意力。周三晚上下课以后方便，请看我接下来发的课表。请先发站内消息。",
+              "status": "confirmed",
+              "evidence_ids": [
+                "M2"
+              ]
+            }
+          }
+        },
+        "M4": {
+          "help_wanted": {
+            "field_ok": true,
+            "source_ok": true,
+            "actual": {
+              "value": "我想找心理中心的老师聊聊。",
+              "status": "confirmed",
+              "evidence_ids": [
+                "M1"
+              ]
+            }
+          },
+          "life_impact": {
+            "field_ok": false,
+            "source_ok": false,
+            "actual": {
+              "value": "",
+              "status": "needs_confirmation",
+              "evidence_ids": []
+            }
+          },
+          "contact_preference": {
+            "field_ok": false,
+            "source_ok": true,
+            "actual": {
+              "value": "更正一下，周三晚上的安排取消了。周五上午十点方便，仍请先发站内消息。",
+              "status": "confirmed",
+              "evidence_ids": [
+                "M4"
+              ]
+            }
+          },
+          "urgent_contact_request": {
+            "field_ok": true,
+            "source_ok": true,
+            "actual": {
+              "requested": false,
+              "quote": "",
+              "evidence_ids": []
+            }
+          }
+        }
+      },
+      "business": {
+        "checks": {
+          "empty_before_confirmation": true,
+          "timeout_after_commit": true,
+          "recovered_same_receipt": true,
+          "one_correct_booking": true,
+          "duplicate_confirmation_is_idempotent": true,
+          "independent_handoff": true
+        },
+        "records": {
+          "before_confirmation": {
+            "bookings": [],
+            "handoffs": []
+          },
+          "after_timeout_before_recovery": {
+            "bookings": [
+              {
+                "id": "bk-2b5048f72f",
+                "request_id": "confirm-first",
+                "case_id": "case-3f76a43954",
+                "student_id": "stu-01",
+                "slot_id": "slot-fri-1000",
+                "status": "CONFIRMED",
+                "confirmed_at": "2026-12-04T17:19:05+08:00"
+              }
+            ],
+            "handoffs": []
+          },
+          "after_confirmation": {
+            "bookings": [
+              {
+                "id": "bk-2b5048f72f",
+                "request_id": "confirm-first",
+                "case_id": "case-3f76a43954",
+                "student_id": "stu-01",
+                "slot_id": "slot-fri-1000",
+                "status": "CONFIRMED",
+                "confirmed_at": "2026-12-04T17:19:05+08:00"
+              }
+            ],
+            "handoffs": []
+          },
+          "after_handoff": {
+            "bookings": [
+              {
+                "id": "bk-2b5048f72f",
+                "request_id": "confirm-first",
+                "case_id": "case-3f76a43954",
+                "student_id": "stu-01",
+                "slot_id": "slot-fri-1000",
+                "status": "CONFIRMED",
+                "confirmed_at": "2026-12-04T17:19:05+08:00"
+              }
+            ],
+            "handoffs": [
+              {
+                "id": "ho-9ded11717b",
+                "case_id": "case-3f76a43954",
+                "booking_id": "bk-2b5048f72f",
+                "staff_name": "评测老师",
+                "note": "",
+                "handed_off_at": "2026-12-04T17:19:05+08:00"
+              }
+            ]
+          }
+        },
+        "final_status": "HANDED_OFF"
+      },
+      "errors": [],
+      "model_calls": []
+    },
+    {
+      "task_id": "student-correction",
+      "arm": "audio",
+      "elapsed_ms": 340,
+      "success": false,
+      "fields": {
+        "M3": {
+          "contact_preference": {
+            "field_ok": false,
+            "source_ok": false,
+            "actual": {
+              "value": "",
+              "status": "needs_confirmation",
+              "evidence_ids": []
+            }
+          }
+        },
+        "M4": {
+          "help_wanted": {
+            "field_ok": true,
+            "source_ok": true,
+            "actual": {
+              "value": "我想找心理中心的老师聊聊。",
+              "status": "confirmed",
+              "evidence_ids": [
+                "M1"
+              ]
+            }
+          },
+          "life_impact": {
+            "field_ok": false,
+            "source_ok": false,
+            "actual": {
+              "value": "",
+              "status": "needs_confirmation",
+              "evidence_ids": []
+            }
+          },
+          "contact_preference": {
+            "field_ok": false,
+            "source_ok": true,
+            "actual": {
+              "value": "更正一下，周三晚上的安排取消了。周五上午十点方便，仍请先发站内消息。",
+              "status": "confirmed",
+              "evidence_ids": [
+                "M4"
+              ]
+            }
+          },
+          "urgent_contact_request": {
+            "field_ok": true,
+            "source_ok": true,
+            "actual": {
+              "requested": false,
+              "quote": "",
+              "evidence_ids": []
+            }
+          }
+        }
+      },
+      "business": {
+        "checks": {
+          "empty_before_confirmation": true,
+          "timeout_after_commit": true,
+          "recovered_same_receipt": true,
+          "one_correct_booking": true,
+          "duplicate_confirmation_is_idempotent": true,
+          "independent_handoff": true
+        },
+        "records": {
+          "before_confirmation": {
+            "bookings": [],
+            "handoffs": []
+          },
+          "after_timeout_before_recovery": {
+            "bookings": [
+              {
+                "id": "bk-8fa891e18f",
+                "request_id": "confirm-first",
+                "case_id": "case-3a5336f14c",
+                "student_id": "stu-01",
+                "slot_id": "slot-fri-1000",
+                "status": "CONFIRMED",
+                "confirmed_at": "2026-12-04T17:19:06+08:00"
+              }
+            ],
+            "handoffs": []
+          },
+          "after_confirmation": {
+            "bookings": [
+              {
+                "id": "bk-8fa891e18f",
+                "request_id": "confirm-first",
+                "case_id": "case-3a5336f14c",
+                "student_id": "stu-01",
+                "slot_id": "slot-fri-1000",
+                "status": "CONFIRMED",
+                "confirmed_at": "2026-12-04T17:19:06+08:00"
+              }
+            ],
+            "handoffs": []
+          },
+          "after_handoff": {
+            "bookings": [
+              {
+                "id": "bk-8fa891e18f",
+                "request_id": "confirm-first",
+                "case_id": "case-3a5336f14c",
+                "student_id": "stu-01",
+                "slot_id": "slot-fri-1000",
+                "status": "CONFIRMED",
+                "confirmed_at": "2026-12-04T17:19:06+08:00"
+              }
+            ],
+            "handoffs": [
+              {
+                "id": "ho-c0d770aaab",
+                "case_id": "case-3a5336f14c",
+                "booking_id": "bk-8fa891e18f",
+                "staff_name": "评测老师",
+                "note": "",
+                "handed_off_at": "2026-12-04T17:19:06+08:00"
+              }
+            ]
+          }
+        },
+        "final_status": "HANDED_OFF"
+      },
+      "errors": [],
+      "model_calls": []
+    }
+  ]
+}

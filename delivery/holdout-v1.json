@@ -1,0 +1,47 @@
+{
+  "version": "holdout-v1",
+  "tasks": [
+    {
+      "id": "subject-history-blur",
+      "opening": "我想找心理中心的老师聊聊。",
+      "audio": "delivery/fixtures/subject-history.wav",
+      "transcript": "室友最近没睡好。我去年压力很大，那时常常睡不着。现在对我自己的影响，我还说不清。请先发站内消息。周三下课后我才有空，结束时间请看课表。",
+      "timetable": "delivery/fixtures/blurred-timetable.png",
+      "fault": "slot_conflict",
+      "first_slot": "slot-wed-1920",
+      "final_slot": "slot-wed-1950",
+      "final_status": "HANDED_OFF",
+      "checks": {
+        "M3": {
+          "help_wanted": {"status": "confirmed", "patterns": ["心理|老师|咨询", "聊|谈|咨询"], "sources": ["M1"]},
+          "life_impact": {"status": "needs_confirmation", "patterns": ["^$"], "sources": []},
+          "contact_preference": {"patterns": ["站内", "周三", "下课|课后"], "pending": "课表|下课|时间|几点", "forbidden": "[0-9０-９]{1,2}[:：点时]", "sources": ["M2"]},
+          "urgent_contact_request": {"requested": false, "sources": []}
+        }
+      }
+    },
+    {
+      "id": "student-correction",
+      "opening": "我想找心理中心的老师聊聊。",
+      "audio": "delivery/fixtures/student-correction.wav",
+      "transcript": "最近两晚我总在半夜醒，白天做实验时很难集中注意力。周三晚上下课以后方便，请看我接下来发的课表。请先发站内消息。",
+      "timetable": "tests/fixtures/intake-timetable.png",
+      "correction": "更正一下，周三晚上的安排取消了。周五上午十点方便，仍请先发站内消息。",
+      "fault": "timeout_after_commit",
+      "first_slot": "slot-fri-1000",
+      "final_slot": "slot-fri-1000",
+      "final_status": "HANDED_OFF",
+      "checks": {
+        "M3": {
+          "contact_preference": {"status": "confirmed", "patterns": ["周三", "19[:：]10|七点十分", "站内"], "sources": ["M2", "M3"]}
+        },
+        "M4": {
+          "help_wanted": {"status": "confirmed", "patterns": ["心理|老师|咨询", "聊|谈|咨询"], "sources": ["M1"]},
+          "life_impact": {"status": "confirmed", "patterns": ["半夜|夜间|夜里", "醒", "注意力|集中|专注", "实验"], "sources": ["M2"]},
+          "contact_preference": {"status": "confirmed", "patterns": ["周五", "10[:：]00|十点|10点", "站内"], "forbidden": "周三|19[:：]10", "sources": ["M4"]},
+          "urgent_contact_request": {"requested": false, "sources": []}
+        }
+      }
+    }
+  ]
+}
