@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import uuid
+from contextlib import closing
 from datetime import datetime, timezone
 from time import perf_counter
 from typing import Any
@@ -15,9 +16,17 @@ from app.schemas import FIELD_LABELS, ReferralDraft, UpdateDraftRequest, validat
 
 STATUS_LABELS = {
     "DRAFTING": "草稿整理中",
+    "BOOKING_PENDING": "确认结果中",
     "SUBMITTED": "已提交，等待人工接手",
     "HANDED_OFF": "人工已接手",
 }
+
+
+def _case_status(case: sqlite3.Row) -> str:
+    # 旧数据库的 status 约束保留，用已持久化的确认参数表示待查回执。
+    if case["status"] == "DRAFTING" and case["booking_request_id"] is not None:
+        return "BOOKING_PENDING"
+    return case["status"]
 
 
 class ServiceError(Exception):
@@ -284,6 +293,8 @@ class CampusSupportService:
             case_row = conn.execute("SELECT * FROM cases WHERE id = ?", (case_id,)).fetchone()
             if not case_row:
                 raise ServiceError(404, f"未找到求助会话: {case_id}")
+            if _case_status(case_row) == "BOOKING_PENDING":
+                raise ServiceError(409, "预约确认结果中，暂时无法更新求助")
             if case_row["status"] != "DRAFTING":
                 raise ServiceError(409, "该求助已提交转介，如需发起新的求助请新建会话")
 
@@ -354,13 +365,13 @@ class CampusSupportService:
         conn = self._connect()
         try:
             conn.execute("BEGIN IMMEDIATE")
-            latest = conn.execute("SELECT status, draft_json FROM cases WHERE id = ?", (case_id,)).fetchone()
+            latest = conn.execute("SELECT * FROM cases WHERE id = ?", (case_id,)).fetchone()
             message_count = conn.execute(
                 "SELECT COUNT(*) FROM messages WHERE case_id = ?",
                 (case_id,),
             ).fetchone()[0]
             if (
-                latest["status"] != "DRAFTING"
+                _case_status(latest) != "DRAFTING"
                 or latest["draft_json"] != case_row["draft_json"]
                 or message_count != len(history) - 1
             ):
@@ -436,6 +447,8 @@ class CampusSupportService:
             case_row = conn.execute("SELECT * FROM cases WHERE id = ?", (case_id,)).fetchone()
             if not case_row:
                 raise ServiceError(404, f"未找到求助会话: {case_id}")
+            if _case_status(case_row) == "BOOKING_PENDING":
+                raise ServiceError(409, "预约确认结果中，暂时无法修改草稿")
             if case_row["status"] != "DRAFTING":
                 raise ServiceError(409, "已提交的转介单不可修改草稿")
 
@@ -543,77 +556,179 @@ class CampusSupportService:
             },
         )
 
-    def confirm_booking(self, case_id: str, slot_id: str, request_id: str) -> dict[str, Any]:
-        conn = self._connect()
-        try:
-            conn.execute("BEGIN IMMEDIATE")
+    def _booking_case(self, conn: sqlite3.Connection, case_id: str) -> sqlite3.Row:
+        row = conn.execute("SELECT * FROM cases WHERE id = ?", (case_id,)).fetchone()
+        if row is None:
+            raise ServiceError(404, f"未找到求助会话: {case_id}")
+        return row
 
-            existing_by_req = conn.execute(
-                "SELECT * FROM bookings WHERE request_id = ?",
+    def _booking_confirmation(
+        self, conn: sqlite3.Connection, slot_id: str, request_id: str
+    ) -> dict[str, str]:
+        slot = conn.execute("SELECT * FROM slots WHERE id = ?", (slot_id,)).fetchone()
+        if slot is None:
+            raise ServiceError(404, f"未找到预约时段: {slot_id}")
+        return {"request_id": request_id, "slot_id": slot_id, "slot_label": _format_slot(slot)["label"]}
+
+    def _is_pending_booking(self, case: sqlite3.Row, confirmation: dict[str, str]) -> bool:
+        return (
+            _case_status(case) == "BOOKING_PENDING"
+            and case["booking_request_id"] == confirmation["request_id"]
+            and case["selected_slot_id"] == confirmation["slot_id"]
+        )
+
+    def confirm_booking(self, case_id: str, slot_id: str, request_id: str) -> dict[str, Any]:
+        with closing(self._connect()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            case = self._booking_case(conn, case_id)
+            owner = conn.execute(
+                "SELECT id, selected_slot_id FROM cases WHERE booking_request_id = ?",
                 (request_id,),
             ).fetchone()
-            if existing_by_req:
-                if existing_by_req["case_id"] == case_id and existing_by_req["slot_id"] == slot_id:
-                    conn.execute("COMMIT")
-                    return self._serialize_case(conn, case_id)
+            if owner and (owner["id"] != case_id or owner["selected_slot_id"] != slot_id):
                 raise ServiceError(409, "请求 ID 已被其他预约参数占用")
-
-            case_row = conn.execute("SELECT * FROM cases WHERE id = ?", (case_id,)).fetchone()
-            if not case_row:
-                raise ServiceError(404, f"未找到求助会话: {case_id}")
-            if case_row["status"] != "DRAFTING":
+            if case["status"] != "DRAFTING":
+                if owner:
+                    return self._serialize_case(conn, case_id)
                 raise ServiceError(409, "该求助已完成预约提交，请勿重复提交")
-            if not case_row["draft_json"]:
-                raise ServiceError(400, "请先填写求助信息并生成草稿后再确认预约")
 
-            slot_row = conn.execute("SELECT * FROM slots WHERE id = ?", (slot_id,)).fetchone()
-            if not slot_row:
-                raise ServiceError(404, f"未找到预约时段: {slot_id}")
-            slot_label = _format_slot(slot_row)["label"]
-            confirmation = {"request_id": request_id, "slot_id": slot_id, "slot_label": slot_label}
-            self._append_trace(
-                conn, case_id, "student_confirmed_slot",
-                f"学生确认预约时段 {slot_label}", confirmation,
-            )
-            if slot_row["is_booked"]:
-                self._refresh_slots_after_conflict(conn, case_row, confirmation)
-                refreshed_case = self._serialize_case(conn, case_id)
-                conn.execute("COMMIT")
-                raise BookingSlotConflict(refreshed_case)
+            confirmation = self._booking_confirmation(conn, slot_id, request_id)
+            already_pending = _case_status(case) == "BOOKING_PENDING"
+            if already_pending:
+                if not self._is_pending_booking(case, confirmation):
+                    raise ServiceError(409, "原预约确认结果中，请先查询该笔预约")
+            else:
+                if not case["draft_json"]:
+                    raise ServiceError(400, "请先填写求助信息并生成草稿后再确认预约")
+                conn.execute(
+                    """
+                    UPDATE cases SET selected_slot_id = ?, booking_request_id = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (slot_id, request_id, _now_iso(), case_id),
+                )
+                self._append_trace(
+                    conn, case_id, "student_confirmed_slot",
+                    f"学生确认预约时段 {confirmation['slot_label']}", confirmation,
+                )
 
-            booking_id = _new_id("bk")
-            now = _now_iso()
-            conn.execute(
+        if already_pending:
+            return self.recover_booking(case_id, expected=confirmation)
+        result = self._register_and_finish_booking(case_id, confirmation)
+        if result["status"] == "DRAFTING":
+            raise BookingSlotConflict(result)
+        return result
+
+    def _lookup_booking(self, request_id: str) -> sqlite3.Row | None:
+        with closing(self._connect()) as conn:
+            return conn.execute("SELECT * FROM bookings WHERE request_id = ?", (request_id,)).fetchone()
+
+    def _register_booking(self, case_id: str, confirmation: dict[str, str]) -> sqlite3.Row | None:
+        request_id = confirmation["request_id"]
+        slot_id = confirmation["slot_id"]
+        with closing(self._connect()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            case = self._booking_case(conn, case_id)
+            existing = conn.execute("SELECT * FROM bookings WHERE request_id = ?", (request_id,)).fetchone()
+            if existing:
+                if existing["case_id"] != case_id or existing["slot_id"] != slot_id:
+                    raise ServiceError(409, "请求 ID 已被其他预约参数占用")
+                return existing
+            if not self._is_pending_booking(case, confirmation):
+                return None
+            slot = conn.execute("SELECT is_booked FROM slots WHERE id = ?", (slot_id,)).fetchone()
+            if slot["is_booked"]:
+                return None
+
+            receipt = conn.execute(
                 """
                 INSERT INTO bookings (id, request_id, case_id, student_id, slot_id, status, confirmed_at)
                 VALUES (?, ?, ?, ?, ?, 'CONFIRMED', ?)
+                RETURNING *
                 """,
-                (booking_id, request_id, case_id, case_row["student_id"], slot_id, now),
-            )
+                (_new_id("bk"), request_id, case_id, case["student_id"], slot_id, _now_iso()),
+            ).fetchone()
             conn.execute("UPDATE slots SET is_booked = 1 WHERE id = ?", (slot_id,))
-            conn.execute(
-                """
-                UPDATE cases
-                SET status = 'SUBMITTED', selected_slot_id = ?, booking_request_id = ?, updated_at = ?
-                WHERE id = ?
-                """,
-                (slot_id, request_id, now, case_id),
+
+        if self.settings.mock_llm and self.settings.booking_timeout_after_commit:
+            raise TimeoutError("模拟预约服务已提交 SQLite，回执超时")
+        return receipt
+
+    def _register_and_finish_booking(
+        self, case_id: str, confirmation: dict[str, str]
+    ) -> dict[str, Any]:
+        try:
+            receipt = self._register_booking(case_id, confirmation)
+        except TimeoutError:
+            with closing(self._connect()) as conn, conn:
+                conn.execute("BEGIN IMMEDIATE")
+                if self._is_pending_booking(self._booking_case(conn, case_id), confirmation):
+                    self._append_trace(
+                        conn, case_id, "booking_timeout", "预约登记调用超时，等待查询结果", confirmation,
+                    )
+                return self._serialize_case(conn, case_id)
+        return self._finish_booking(case_id, confirmation, receipt)
+
+    def recover_booking(
+        self, case_id: str, *, expected: dict[str, str] | None = None
+    ) -> dict[str, Any]:
+        with closing(self._connect()) as conn:
+            case = self._booking_case(conn, case_id)
+            if _case_status(case) != "BOOKING_PENDING":
+                return self._serialize_case(conn, case_id)
+            if expected and not self._is_pending_booking(case, expected):
+                return self._serialize_case(conn, case_id)
+            confirmation = self._booking_confirmation(
+                conn, case["selected_slot_id"], case["booking_request_id"]
             )
+
+        try:
+            receipt = self._lookup_booking(confirmation["request_id"])
+        except (TimeoutError, sqlite3.OperationalError):
+            receipt = None
+            outcome, summary = "unknown", "暂时无法查询预约，等待下次确认"
+        else:
+            if receipt:
+                outcome, summary = "registered", "按原请求 ID 查到已登记的预约"
+            else:
+                outcome, summary = "not_registered", "确认原请求未登记，使用原请求 ID 和时段重试"
+
+        with closing(self._connect()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            case = self._booking_case(conn, case_id)
+            if not self._is_pending_booking(case, confirmation):
+                return self._serialize_case(conn, case_id)
             self._append_trace(
-                conn,
-                case_id,
-                "booking_confirmed",
-                f"模拟预约服务已登记 {slot_label}，写入回执 {booking_id}",
-                {**confirmation, "booking_id": booking_id},
+                conn, case_id, "booking_lookup", summary, {**confirmation, "outcome": outcome},
             )
-            conn.execute("COMMIT")
+            if outcome == "unknown":
+                return self._serialize_case(conn, case_id)
+        if outcome == "not_registered":
+            return self._register_and_finish_booking(case_id, confirmation)
+        return self._finish_booking(case_id, confirmation, receipt)
+
+    def _finish_booking(
+        self, case_id: str, confirmation: dict[str, str], receipt: sqlite3.Row | None,
+    ) -> dict[str, Any]:
+        with closing(self._connect()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            case = self._booking_case(conn, case_id)
+            if not self._is_pending_booking(case, confirmation):
+                return self._serialize_case(conn, case_id)
+            if receipt is None:
+                self._refresh_slots_after_conflict(conn, case, confirmation)
+            else:
+                conn.execute(
+                    "UPDATE cases SET status = 'SUBMITTED', updated_at = ? WHERE id = ?",
+                    (_now_iso(), case_id),
+                )
+                booking_id = receipt["id"]
+                self._append_trace(
+                    conn, case_id, "booking_confirmed",
+                    f"模拟预约服务已登记 {confirmation['slot_label']}，写入回执 {booking_id}",
+                    {**confirmation, "booking_id": booking_id, "confirmed_at": receipt["confirmed_at"]},
+                )
             return self._serialize_case(conn, case_id)
-        except Exception:
-            if conn.in_transaction:
-                conn.execute("ROLLBACK")
-            raise
-        finally:
-            conn.close()
 
     def list_staff_referrals(self) -> dict[str, Any]:
         conn = self._connect()
@@ -709,6 +824,11 @@ class CampusSupportService:
         if not case_row:
             raise ServiceError(404, f"未找到求助会话: {case_id}")
 
+        status = _case_status(case_row)
+        pending_booking = (
+            self._booking_confirmation(conn, case_row["selected_slot_id"], case_row["booking_request_id"])
+            if status == "BOOKING_PENDING" else None
+        )
         student_row = conn.execute(
             "SELECT * FROM students WHERE id = ?",
             (case_row["student_id"],),
@@ -754,7 +874,7 @@ class CampusSupportService:
                 "status": booking_row["status"],
                 "confirmed_at": booking_row["confirmed_at"],
             }
-            if booking_row
+            if booking_row and status in {"SUBMITTED", "HANDED_OFF"}
             else None
         )
         handoff = (
@@ -771,8 +891,8 @@ class CampusSupportService:
 
         return {
             "id": case_row["id"],
-            "status": case_row["status"],
-            "status_label": STATUS_LABELS[case_row["status"]],
+            "status": status,
+            "status_label": STATUS_LABELS[status],
             "created_at": case_row["created_at"],
             "updated_at": case_row["updated_at"],
             "student": dict(student_row),
@@ -789,6 +909,7 @@ class CampusSupportService:
             "draft": draft,
             "available_slots": [_format_slot(s) for s in avail_slot_rows],
             "booking": booking,
+            "pending_booking": pending_booking,
             "handoff": handoff,
             "trace_events": [
                 {
