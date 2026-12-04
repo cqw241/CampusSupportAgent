@@ -17,8 +17,15 @@ SlotQueryFn = Callable[[str | None, str | None], list[dict[str, Any]]]
 class LLMError(RuntimeError):
     """Raised when the upstream model API fails or returns unusable output."""
 
-    def __init__(self, message: str, model_calls: list[dict[str, Any]] | None = None):
+    def __init__(
+        self,
+        message: str,
+        model_calls: list[dict[str, Any]] | None = None,
+        *,
+        usage: dict[str, Any] | None = None,
+    ):
         super().__init__(message)
+        self.usage = usage or {}
         self.model_calls = model_calls or []
 
 
@@ -184,7 +191,7 @@ def _chat_completion_stream(
                         if fn.get("arguments"):
                             entry["function"]["arguments"] += fn["arguments"]
     except (httpx.HTTPError, json.JSONDecodeError) as exc:
-        raise LLMError("百炼 API 请求中断或响应无法读取，请重试") from exc
+        raise LLMError("百炼 API 请求中断或响应无法读取，请重试", usage=usage) from exc
 
     ordered_tool_calls = [tool_calls_map[i] for i in sorted(tool_calls_map)]
     return {
@@ -354,7 +361,9 @@ def run_agent_turn(
         try:
             result = _chat_completion_stream(settings, convo, tools=tools)
         except LLMError as exc:
-            model_calls.append({"elapsed_ms": round((perf_counter() - start) * 1000), "failed": True})
+            model_calls.append(
+                {"elapsed_ms": round((perf_counter() - start) * 1000), "failed": True, "usage": exc.usage}
+            )
             exc.model_calls = model_calls
             raise
         usage = result["usage"]

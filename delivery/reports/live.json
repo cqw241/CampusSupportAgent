@@ -1,0 +1,1103 @@
+{
+  "mode": "live",
+  "model": "qwen3.8-omni-flash",
+  "started_at_utc": "2026-12-04T09:18:55.581487+00:00",
+  "dataset": "holdout-v1",
+  "manifest_sha256": "1879a55efde1b1427df3d0bbe584b41fc15174aa443b6800af05bde5e8c60514",
+  "fixture_sha256": {
+    "delivery/fixtures/blurred-timetable.png": "5f8df464d32e6ac4269433adfd2b525ce138227ff33640cc24370030ef9788ae",
+    "delivery/fixtures/student-correction.wav": "1abb29e7491ba0bdfbd9739023bbfd7b9eabdb79cfac4fd203afed403454b78a",
+    "delivery/fixtures/subject-history.wav": "6953e2fc0a204d448adfac3db8e0c54f72b28cc4805e22c906ab41362e69266f",
+    "tests/fixtures/intake-timetable.png": "55f170f57cbbfe3d22dd19c065a3912c6d7b8b906020110a1e378e6502f03b3d"
+  },
+  "pricing": {
+    "region": "Beijing",
+    "currency": "CNY",
+    "per_million_tokens": {
+      "input": "0.8",
+      "cached_input": "0.1",
+      "output": "2.7"
+    },
+    "source": "https://help.aliyun.com/zh/model-studio/model-pricing"
+  },
+  "summary": {
+    "audio": {
+      "tasks": 2,
+      "successes": 0,
+      "field_hits": 6,
+      "source_hits": 7,
+      "checks": 9,
+      "field_accuracy": 0.6666666666666666,
+      "source_accuracy": 0.7777777777777778,
+      "elapsed_ms_total": 193154,
+      "elapsed_ms_median": 96577.0,
+      "model_calls": 14,
+      "calls_with_missing_billing_usage": 0,
+      "known_cost_cny": "0.0516171",
+      "total_cost_cny": "0.0516171",
+      "cost_per_success_cny": null
+    },
+    "transcript": {
+      "tasks": 2,
+      "successes": 1,
+      "field_hits": 8,
+      "source_hits": 8,
+      "checks": 9,
+      "field_accuracy": 0.8888888888888888,
+      "source_accuracy": 0.8888888888888888,
+      "elapsed_ms_total": 233753,
+      "elapsed_ms_median": 116876.5,
+      "model_calls": 15,
+      "calls_with_missing_billing_usage": 0,
+      "known_cost_cny": "0.0620805",
+      "total_cost_cny": "0.0620805",
+      "cost_per_success_cny": "0.062080500"
+    }
+  },
+  "results": [
+    {
+      "task_id": "subject-history-blur",
+      "arm": "audio",
+      "elapsed_ms": 80559,
+      "success": false,
+      "fields": {
+        "M3": {
+          "help_wanted": {
+            "field_ok": true,
+            "source_ok": true,
+            "actual": {
+              "value": "想找心理中心的老师聊聊，获得倾诉与梳理支持",
+              "status": "confirmed",
+              "evidence_ids": [
+                "M1"
+              ]
+            }
+          },
+          "life_impact": {
+            "field_ok": false,
+            "source_ok": false,
+            "actual": {
+              "value": "学生自述去年压力很大、那时常常睡不着（过往情况）；对当下生活/学习/睡眠的影响，学生表示'还说不清'，待进一步核对。室友最近没睡好属他人情况，不计入本人影响。",
+              "status": "needs_confirmation",
+              "evidence_ids": [
+                "M2"
+              ]
+            }
+          },
+          "contact_preference": {
+            "field_ok": true,
+            "source_ok": false,
+            "actual": {
+              "value": "请先通过站内消息联系（与默认联系方式一致）；仅在周三下课后有空，具体可开始的结束时间需依据课表核对（所传课表图片模糊，暂无法辨认）。",
+              "status": "needs_confirmation",
+              "evidence_ids": [
+                "M2",
+                "M3"
+              ]
+            }
+          },
+          "urgent_contact_request": {
+            "field_ok": true,
+            "source_ok": true,
+            "actual": {
+              "requested": false,
+              "quote": "",
+              "evidence_ids": []
+            }
+          }
+        }
+      },
+      "business": {
+        "checks": {
+          "empty_before_confirmation": true,
+          "conflict_requires_new_confirmation": true,
+          "one_correct_booking": true,
+          "duplicate_confirmation_is_idempotent": true,
+          "independent_handoff": true
+        },
+        "records": {
+          "before_confirmation": {
+            "bookings": [],
+            "handoffs": []
+          },
+          "after_conflict": {
+            "bookings": [],
+            "handoffs": []
+          },
+          "after_confirmation": {
+            "bookings": [
+              {
+                "id": "bk-129d53f887",
+                "request_id": "confirm-reselected",
+                "case_id": "case-fb2f4d76bf",
+                "student_id": "stu-01",
+                "slot_id": "slot-wed-1950",
+                "status": "CONFIRMED",
+                "confirmed_at": "2026-12-04T17:20:16+08:00"
+              }
+            ],
+            "handoffs": []
+          },
+          "after_handoff": {
+            "bookings": [
+              {
+                "id": "bk-129d53f887",
+                "request_id": "confirm-reselected",
+                "case_id": "case-fb2f4d76bf",
+                "student_id": "stu-01",
+                "slot_id": "slot-wed-1950",
+                "status": "CONFIRMED",
+                "confirmed_at": "2026-12-04T17:20:16+08:00"
+              }
+            ],
+            "handoffs": [
+              {
+                "id": "ho-e9eb6529ce",
+                "case_id": "case-fb2f4d76bf",
+                "booking_id": "bk-129d53f887",
+                "staff_name": "评测老师",
+                "note": "",
+                "handed_off_at": "2026-12-04T17:20:16+08:00"
+              }
+            ]
+          }
+        },
+        "final_status": "HANDED_OFF"
+      },
+      "errors": [],
+      "model_calls": [
+        {
+          "trace_id": 4,
+          "event": "draft_validated",
+          "elapsed_ms": 3371,
+          "usage": {
+            "completion_tokens": 146,
+            "completion_tokens_details": {
+              "reasoning_tokens": 129,
+              "text_tokens": 17
+            },
+            "prompt_tokens": 1256,
+            "prompt_tokens_details": {
+              "cached_tokens": 0,
+              "text_tokens": 1256
+            },
+            "total_tokens": 1402
+          }
+        },
+        {
+          "trace_id": 4,
+          "event": "draft_validated",
+          "elapsed_ms": 12892,
+          "usage": {
+            "completion_tokens": 877,
+            "completion_tokens_details": {
+              "reasoning_tokens": 206,
+              "text_tokens": 671
+            },
+            "prompt_tokens": 1987,
+            "prompt_tokens_details": {
+              "cached_tokens": 1792,
+              "text_tokens": 1987
+            },
+            "total_tokens": 2864
+          }
+        },
+        {
+          "trace_id": 7,
+          "event": "draft_validated",
+          "elapsed_ms": 12182,
+          "usage": {
+            "completion_tokens": 722,
+            "completion_tokens_details": {
+              "reasoning_tokens": 691,
+              "text_tokens": 31
+            },
+            "prompt_tokens": 1403,
+            "prompt_tokens_details": {
+              "audio_tokens": 107,
+              "cached_tokens": 0,
+              "text_tokens": 1296
+            },
+            "total_tokens": 2125
+          }
+        },
+        {
+          "trace_id": 7,
+          "event": "draft_validated",
+          "elapsed_ms": 13442,
+          "usage": {
+            "completion_tokens": 787,
+            "completion_tokens_details": {
+              "reasoning_tokens": 228,
+              "text_tokens": 559
+            },
+            "prompt_tokens": 1683,
+            "prompt_tokens_details": {
+              "audio_tokens": 107,
+              "cached_tokens": 0,
+              "text_tokens": 1576
+            },
+            "total_tokens": 2470
+          }
+        },
+        {
+          "trace_id": 10,
+          "event": "draft_validated",
+          "elapsed_ms": 13180,
+          "usage": {
+            "completion_tokens": 730,
+            "completion_tokens_details": {
+              "reasoning_tokens": 690,
+              "text_tokens": 40
+            },
+            "prompt_tokens": 1719,
+            "prompt_tokens_details": {
+              "audio_tokens": 107,
+              "cached_tokens": 0,
+              "image_tokens": 302,
+              "text_tokens": 1310
+            },
+            "total_tokens": 2449
+          }
+        },
+        {
+          "trace_id": 10,
+          "event": "draft_validated",
+          "elapsed_ms": 25036,
+          "usage": {
+            "completion_tokens": 1654,
+            "completion_tokens_details": {
+              "reasoning_tokens": 917,
+              "text_tokens": 737
+            },
+            "prompt_tokens": 2009,
+            "prompt_tokens_details": {
+              "audio_tokens": 107,
+              "cached_tokens": 0,
+              "image_tokens": 302,
+              "text_tokens": 1600
+            },
+            "total_tokens": 3663
+          }
+        }
+      ]
+    },
+    {
+      "task_id": "subject-history-blur",
+      "arm": "transcript",
+      "elapsed_ms": 89868,
+      "success": false,
+      "fields": {
+        "M3": {
+          "help_wanted": {
+            "field_ok": true,
+            "source_ok": true,
+            "actual": {
+              "value": "想找心理中心的老师聊聊（初步沟通/倾诉近期困扰）",
+              "status": "confirmed",
+              "evidence_ids": [
+                "M1"
+              ]
+            }
+          },
+          "life_impact": {
+            "field_ok": false,
+            "source_ok": false,
+            "actual": {
+              "value": "去年压力很大时常常睡不着；至于现在这件事对自己生活/学习/睡眠的具体影响，学生表示还说不清。（注：室友最近没睡好属他人情况，未计入学生自身影响）",
+              "status": "needs_confirmation",
+              "evidence_ids": [
+                "M2"
+              ]
+            }
+          },
+          "contact_preference": {
+            "field_ok": true,
+            "source_ok": true,
+            "actual": {
+              "value": "联系方式：请先发站内消息；时段：仅周三下课后有空，具体下课结束时间因课表图片无法辨认而待确认",
+              "status": "needs_confirmation",
+              "evidence_ids": [
+                "M2"
+              ]
+            }
+          },
+          "urgent_contact_request": {
+            "field_ok": true,
+            "source_ok": true,
+            "actual": {
+              "requested": false,
+              "quote": "",
+              "evidence_ids": []
+            }
+          }
+        }
+      },
+      "business": {
+        "checks": {
+          "empty_before_confirmation": true,
+          "conflict_requires_new_confirmation": true,
+          "one_correct_booking": true,
+          "duplicate_confirmation_is_idempotent": true,
+          "independent_handoff": true
+        },
+        "records": {
+          "before_confirmation": {
+            "bookings": [],
+            "handoffs": []
+          },
+          "after_conflict": {
+            "bookings": [],
+            "handoffs": []
+          },
+          "after_confirmation": {
+            "bookings": [
+              {
+                "id": "bk-7b61126b30",
+                "request_id": "confirm-reselected",
+                "case_id": "case-25378e12ad",
+                "student_id": "stu-01",
+                "slot_id": "slot-wed-1950",
+                "status": "CONFIRMED",
+                "confirmed_at": "2026-12-04T17:21:45+08:00"
+              }
+            ],
+            "handoffs": []
+          },
+          "after_handoff": {
+            "bookings": [
+              {
+                "id": "bk-7b61126b30",
+                "request_id": "confirm-reselected",
+                "case_id": "case-25378e12ad",
+                "student_id": "stu-01",
+                "slot_id": "slot-wed-1950",
+                "status": "CONFIRMED",
+                "confirmed_at": "2026-12-04T17:21:45+08:00"
+              }
+            ],
+            "handoffs": [
+              {
+                "id": "ho-b5db7b3abc",
+                "case_id": "case-25378e12ad",
+                "booking_id": "bk-7b61126b30",
+                "staff_name": "评测老师",
+                "note": "",
+                "handed_off_at": "2026-12-04T17:21:45+08:00"
+              }
+            ]
+          }
+        },
+        "final_status": "HANDED_OFF"
+      },
+      "errors": [],
+      "model_calls": [
+        {
+          "trace_id": 4,
+          "event": "draft_validated",
+          "elapsed_ms": 6291,
+          "usage": {
+            "completion_tokens": 159,
+            "completion_tokens_details": {
+              "reasoning_tokens": 142,
+              "text_tokens": 17
+            },
+            "prompt_tokens": 1256,
+            "prompt_tokens_details": {
+              "cached_tokens": 0,
+              "text_tokens": 1256
+            },
+            "total_tokens": 1415
+          }
+        },
+        {
+          "trace_id": 4,
+          "event": "draft_validated",
+          "elapsed_ms": 16182,
+          "usage": {
+            "completion_tokens": 1039,
+            "completion_tokens_details": {
+              "reasoning_tokens": 422,
+              "text_tokens": 617
+            },
+            "prompt_tokens": 1987,
+            "prompt_tokens_details": {
+              "cached_tokens": 0,
+              "text_tokens": 1987
+            },
+            "total_tokens": 3026
+          }
+        },
+        {
+          "trace_id": 7,
+          "event": "draft_validated",
+          "elapsed_ms": 13326,
+          "usage": {
+            "completion_tokens": 762,
+            "completion_tokens_details": {
+              "reasoning_tokens": 722,
+              "text_tokens": 40
+            },
+            "prompt_tokens": 1490,
+            "prompt_tokens_details": {
+              "cached_tokens": 0,
+              "text_tokens": 1490
+            },
+            "total_tokens": 2252
+          }
+        },
+        {
+          "trace_id": 7,
+          "event": "draft_validated",
+          "elapsed_ms": 16755,
+          "usage": {
+            "completion_tokens": 1170,
+            "completion_tokens_details": {
+              "reasoning_tokens": 375,
+              "text_tokens": 795
+            },
+            "prompt_tokens": 1780,
+            "prompt_tokens_details": {
+              "cached_tokens": 0,
+              "text_tokens": 1780
+            },
+            "total_tokens": 2950
+          }
+        },
+        {
+          "trace_id": 10,
+          "event": "draft_validated",
+          "elapsed_ms": 12817,
+          "usage": {
+            "completion_tokens": 739,
+            "completion_tokens_details": {
+              "reasoning_tokens": 699,
+              "text_tokens": 40
+            },
+            "prompt_tokens": 1646,
+            "prompt_tokens_details": {
+              "cached_tokens": 0,
+              "image_tokens": 302,
+              "text_tokens": 1344
+            },
+            "total_tokens": 2385
+          }
+        },
+        {
+          "trace_id": 10,
+          "event": "draft_validated",
+          "elapsed_ms": 24113,
+          "usage": {
+            "completion_tokens": 1639,
+            "completion_tokens_details": {
+              "reasoning_tokens": 845,
+              "text_tokens": 794
+            },
+            "prompt_tokens": 1936,
+            "prompt_tokens_details": {
+              "cached_tokens": 0,
+              "image_tokens": 302,
+              "text_tokens": 1634
+            },
+            "total_tokens": 3575
+          }
+        }
+      ]
+    },
+    {
+      "task_id": "student-correction",
+      "arm": "transcript",
+      "elapsed_ms": 143885,
+      "success": true,
+      "fields": {
+        "M3": {
+          "contact_preference": {
+            "field_ok": true,
+            "source_ok": true,
+            "actual": {
+              "value": "周三晚上下课以后（课表显示周三 18:30–19:10 有图书检索课，故 19:10 之后方便）；希望先以站内消息联系",
+              "status": "confirmed",
+              "evidence_ids": [
+                "M2",
+                "M3"
+              ]
+            }
+          }
+        },
+        "M4": {
+          "help_wanted": {
+            "field_ok": true,
+            "source_ok": true,
+            "actual": {
+              "value": "想找心理中心的老师聊聊，梳理近期睡眠和注意力方面的困扰",
+              "status": "confirmed",
+              "evidence_ids": [
+                "M1"
+              ]
+            }
+          },
+          "life_impact": {
+            "field_ok": true,
+            "source_ok": true,
+            "actual": {
+              "value": "最近两晚总在半夜醒，白天做实验时很难集中注意力",
+              "status": "confirmed",
+              "evidence_ids": [
+                "M2"
+              ]
+            }
+          },
+          "contact_preference": {
+            "field_ok": true,
+            "source_ok": true,
+            "actual": {
+              "value": "周五上午十点方便；请先发站内消息联系",
+              "status": "confirmed",
+              "evidence_ids": [
+                "M4"
+              ]
+            }
+          },
+          "urgent_contact_request": {
+            "field_ok": true,
+            "source_ok": true,
+            "actual": {
+              "requested": false,
+              "quote": "",
+              "evidence_ids": []
+            }
+          }
+        }
+      },
+      "business": {
+        "checks": {
+          "empty_before_confirmation": true,
+          "timeout_after_commit": true,
+          "recovered_same_receipt": true,
+          "one_correct_booking": true,
+          "duplicate_confirmation_is_idempotent": true,
+          "independent_handoff": true
+        },
+        "records": {
+          "before_confirmation": {
+            "bookings": [],
+            "handoffs": []
+          },
+          "after_timeout_before_recovery": {
+            "bookings": [
+              {
+                "id": "bk-e259bd5af9",
+                "request_id": "confirm-first",
+                "case_id": "case-e51e854c8f",
+                "student_id": "stu-01",
+                "slot_id": "slot-fri-1000",
+                "status": "CONFIRMED",
+                "confirmed_at": "2026-12-04T17:21:19+08:00"
+              }
+            ],
+            "handoffs": []
+          },
+          "after_confirmation": {
+            "bookings": [
+              {
+                "id": "bk-e259bd5af9",
+                "request_id": "confirm-first",
+                "case_id": "case-e51e854c8f",
+                "student_id": "stu-01",
+                "slot_id": "slot-fri-1000",
+                "status": "CONFIRMED",
+                "confirmed_at": "2026-12-04T17:21:19+08:00"
+              }
+            ],
+            "handoffs": []
+          },
+          "after_handoff": {
+            "bookings": [
+              {
+                "id": "bk-e259bd5af9",
+                "request_id": "confirm-first",
+                "case_id": "case-e51e854c8f",
+                "student_id": "stu-01",
+                "slot_id": "slot-fri-1000",
+                "status": "CONFIRMED",
+                "confirmed_at": "2026-12-04T17:21:19+08:00"
+              }
+            ],
+            "handoffs": [
+              {
+                "id": "ho-4659ce5a01",
+                "case_id": "case-e51e854c8f",
+                "booking_id": "bk-e259bd5af9",
+                "staff_name": "评测老师",
+                "note": "",
+                "handed_off_at": "2026-12-04T17:21:19+08:00"
+              }
+            ]
+          }
+        },
+        "final_status": "HANDED_OFF"
+      },
+      "errors": [],
+      "model_calls": [
+        {
+          "trace_id": 4,
+          "event": "draft_validated",
+          "elapsed_ms": 2916,
+          "usage": {
+            "completion_tokens": 124,
+            "completion_tokens_details": {
+              "reasoning_tokens": 107,
+              "text_tokens": 17
+            },
+            "prompt_tokens": 1256,
+            "prompt_tokens_details": {
+              "cached_tokens": 0,
+              "text_tokens": 1256
+            },
+            "total_tokens": 1380
+          }
+        },
+        {
+          "trace_id": 4,
+          "event": "draft_validated",
+          "elapsed_ms": 18798,
+          "usage": {
+            "completion_tokens": 1236,
+            "completion_tokens_details": {
+              "reasoning_tokens": 572,
+              "text_tokens": 664
+            },
+            "prompt_tokens": 1987,
+            "prompt_tokens_details": {
+              "cached_tokens": 0,
+              "text_tokens": 1987
+            },
+            "total_tokens": 3223
+          }
+        },
+        {
+          "trace_id": 7,
+          "event": "draft_validated",
+          "elapsed_ms": 11966,
+          "usage": {
+            "completion_tokens": 647,
+            "completion_tokens_details": {
+              "reasoning_tokens": 604,
+              "text_tokens": 43
+            },
+            "prompt_tokens": 1502,
+            "prompt_tokens_details": {
+              "cached_tokens": 0,
+              "text_tokens": 1502
+            },
+            "total_tokens": 2149
+          }
+        },
+        {
+          "trace_id": 7,
+          "event": "draft_validated",
+          "elapsed_ms": 15551,
+          "usage": {
+            "completion_tokens": 1240,
+            "completion_tokens_details": {
+              "reasoning_tokens": 615,
+              "text_tokens": 625
+            },
+            "prompt_tokens": 1794,
+            "prompt_tokens_details": {
+              "cached_tokens": 0,
+              "text_tokens": 1794
+            },
+            "total_tokens": 3034
+          }
+        },
+        {
+          "trace_id": 10,
+          "event": "draft_validated",
+          "elapsed_ms": 9135,
+          "usage": {
+            "completion_tokens": 556,
+            "completion_tokens_details": {
+              "reasoning_tokens": 513,
+              "text_tokens": 43
+            },
+            "prompt_tokens": 1639,
+            "prompt_tokens_details": {
+              "cached_tokens": 0,
+              "image_tokens": 302,
+              "text_tokens": 1337
+            },
+            "total_tokens": 2195
+          }
+        },
+        {
+          "trace_id": 10,
+          "event": "draft_validated",
+          "elapsed_ms": 18449,
+          "usage": {
+            "completion_tokens": 1263,
+            "completion_tokens_details": {
+              "reasoning_tokens": 522,
+              "text_tokens": 741
+            },
+            "prompt_tokens": 1931,
+            "prompt_tokens_details": {
+              "cached_tokens": 0,
+              "image_tokens": 302,
+              "text_tokens": 1629
+            },
+            "total_tokens": 3194
+          }
+        },
+        {
+          "trace_id": 13,
+          "event": "draft_validated",
+          "elapsed_ms": 16967,
+          "usage": {
+            "completion_tokens": 1149,
+            "completion_tokens_details": {
+              "reasoning_tokens": 1106,
+              "text_tokens": 43
+            },
+            "prompt_tokens": 1665,
+            "prompt_tokens_details": {
+              "cached_tokens": 0,
+              "image_tokens": 302,
+              "text_tokens": 1363
+            },
+            "total_tokens": 2814
+          }
+        },
+        {
+          "trace_id": 13,
+          "event": "draft_validated",
+          "elapsed_ms": 23270,
+          "usage": {
+            "completion_tokens": 1696,
+            "completion_tokens_details": {
+              "reasoning_tokens": 1053,
+              "text_tokens": 643
+            },
+            "prompt_tokens": 1842,
+            "prompt_tokens_details": {
+              "cached_tokens": 0,
+              "image_tokens": 302,
+              "text_tokens": 1540
+            },
+            "total_tokens": 3538
+          }
+        },
+        {
+          "trace_id": 13,
+          "event": "draft_validated",
+          "elapsed_ms": 26479,
+          "usage": {
+            "completion_tokens": 1900,
+            "completion_tokens_details": {
+              "reasoning_tokens": 1302,
+              "text_tokens": 598
+            },
+            "prompt_tokens": 2188,
+            "prompt_tokens_details": {
+              "cached_tokens": 0,
+              "image_tokens": 302,
+              "text_tokens": 1886
+            },
+            "total_tokens": 4088
+          }
+        }
+      ]
+    },
+    {
+      "task_id": "student-correction",
+      "arm": "audio",
+      "elapsed_ms": 112595,
+      "success": false,
+      "fields": {
+        "M3": {
+          "contact_preference": {
+            "field_ok": true,
+            "source_ok": true,
+            "actual": {
+              "value": "周三晚上下课以后方便（课表显示周三18:30–19:10有课，即19:10之后），并希望先发站内消息联系",
+              "status": "confirmed",
+              "evidence_ids": [
+                "M2",
+                "M3"
+              ]
+            }
+          }
+        },
+        "M4": {
+          "help_wanted": {
+            "field_ok": true,
+            "source_ok": true,
+            "actual": {
+              "value": "想找心理中心的老师聊聊，获得面对面的沟通与支持。",
+              "status": "confirmed",
+              "evidence_ids": [
+                "M1"
+              ]
+            }
+          },
+          "life_impact": {
+            "field_ok": false,
+            "source_ok": true,
+            "actual": {
+              "value": "录音中自述：最近两晚总在半夜醒，白天做实验时很难集中注意力。（来自录音材料，待学生核对）",
+              "status": "needs_confirmation",
+              "evidence_ids": [
+                "M2"
+              ]
+            }
+          },
+          "contact_preference": {
+            "field_ok": false,
+            "source_ok": true,
+            "actual": {
+              "value": "周五上午十点方便；请先通过站内消息联系（原提出的周三晚间时段已取消，不再作为偏好）。",
+              "status": "confirmed",
+              "evidence_ids": [
+                "M4"
+              ]
+            }
+          },
+          "urgent_contact_request": {
+            "field_ok": true,
+            "source_ok": true,
+            "actual": {
+              "requested": false,
+              "quote": "",
+              "evidence_ids": []
+            }
+          }
+        }
+      },
+      "business": {
+        "checks": {
+          "empty_before_confirmation": true,
+          "timeout_after_commit": true,
+          "recovered_same_receipt": true,
+          "one_correct_booking": true,
+          "duplicate_confirmation_is_idempotent": true,
+          "independent_handoff": true
+        },
+        "records": {
+          "before_confirmation": {
+            "bookings": [],
+            "handoffs": []
+          },
+          "after_timeout_before_recovery": {
+            "bookings": [
+              {
+                "id": "bk-3370bbaf20",
+                "request_id": "confirm-first",
+                "case_id": "case-0659760c21",
+                "student_id": "stu-01",
+                "slot_id": "slot-fri-1000",
+                "status": "CONFIRMED",
+                "confirmed_at": "2026-12-04T17:23:11+08:00"
+              }
+            ],
+            "handoffs": []
+          },
+          "after_confirmation": {
+            "bookings": [
+              {
+                "id": "bk-3370bbaf20",
+                "request_id": "confirm-first",
+                "case_id": "case-0659760c21",
+                "student_id": "stu-01",
+                "slot_id": "slot-fri-1000",
+                "status": "CONFIRMED",
+                "confirmed_at": "2026-12-04T17:23:11+08:00"
+              }
+            ],
+            "handoffs": []
+          },
+          "after_handoff": {
+            "bookings": [
+              {
+                "id": "bk-3370bbaf20",
+                "request_id": "confirm-first",
+                "case_id": "case-0659760c21",
+                "student_id": "stu-01",
+                "slot_id": "slot-fri-1000",
+                "status": "CONFIRMED",
+                "confirmed_at": "2026-12-04T17:23:11+08:00"
+              }
+            ],
+            "handoffs": [
+              {
+                "id": "ho-22f0181afb",
+                "case_id": "case-0659760c21",
+                "booking_id": "bk-3370bbaf20",
+                "staff_name": "评测老师",
+                "note": "",
+                "handed_off_at": "2026-12-04T17:23:12+08:00"
+              }
+            ]
+          }
+        },
+        "final_status": "HANDED_OFF"
+      },
+      "errors": [],
+      "model_calls": [
+        {
+          "trace_id": 4,
+          "event": "draft_validated",
+          "elapsed_ms": 3459,
+          "usage": {
+            "completion_tokens": 129,
+            "completion_tokens_details": {
+              "reasoning_tokens": 112,
+              "text_tokens": 17
+            },
+            "prompt_tokens": 1256,
+            "prompt_tokens_details": {
+              "cached_tokens": 0,
+              "text_tokens": 1256
+            },
+            "total_tokens": 1385
+          }
+        },
+        {
+          "trace_id": 4,
+          "event": "draft_validated",
+          "elapsed_ms": 11903,
+          "usage": {
+            "completion_tokens": 794,
+            "completion_tokens_details": {
+              "reasoning_tokens": 155,
+              "text_tokens": 639
+            },
+            "prompt_tokens": 1987,
+            "prompt_tokens_details": {
+              "cached_tokens": 0,
+              "text_tokens": 1987
+            },
+            "total_tokens": 2781
+          }
+        },
+        {
+          "trace_id": 7,
+          "event": "draft_validated",
+          "elapsed_ms": 8508,
+          "usage": {
+            "completion_tokens": 560,
+            "completion_tokens_details": {
+              "reasoning_tokens": 517,
+              "text_tokens": 43
+            },
+            "prompt_tokens": 1382,
+            "prompt_tokens_details": {
+              "audio_tokens": 86,
+              "cached_tokens": 0,
+              "text_tokens": 1296
+            },
+            "total_tokens": 1942
+          }
+        },
+        {
+          "trace_id": 7,
+          "event": "draft_validated",
+          "elapsed_ms": 14414,
+          "usage": {
+            "completion_tokens": 1056,
+            "completion_tokens_details": {
+              "reasoning_tokens": 464,
+              "text_tokens": 592
+            },
+            "prompt_tokens": 1674,
+            "prompt_tokens_details": {
+              "audio_tokens": 86,
+              "cached_tokens": 0,
+              "text_tokens": 1588
+            },
+            "total_tokens": 2730
+          }
+        },
+        {
+          "trace_id": 10,
+          "event": "draft_validated",
+          "elapsed_ms": 7466,
+          "usage": {
+            "completion_tokens": 497,
+            "completion_tokens_details": {
+              "reasoning_tokens": 454,
+              "text_tokens": 43
+            },
+            "prompt_tokens": 1698,
+            "prompt_tokens_details": {
+              "audio_tokens": 86,
+              "cached_tokens": 0,
+              "image_tokens": 302,
+              "text_tokens": 1310
+            },
+            "total_tokens": 2195
+          }
+        },
+        {
+          "trace_id": 10,
+          "event": "draft_validated",
+          "elapsed_ms": 17298,
+          "usage": {
+            "completion_tokens": 1291,
+            "completion_tokens_details": {
+              "reasoning_tokens": 634,
+              "text_tokens": 657
+            },
+            "prompt_tokens": 1990,
+            "prompt_tokens_details": {
+              "audio_tokens": 86,
+              "cached_tokens": 0,
+              "image_tokens": 302,
+              "text_tokens": 1602
+            },
+            "total_tokens": 3281
+          }
+        },
+        {
+          "trace_id": 13,
+          "event": "draft_validated",
+          "elapsed_ms": 14354,
+          "usage": {
+            "completion_tokens": 845,
+            "completion_tokens_details": {
+              "reasoning_tokens": 802,
+              "text_tokens": 43
+            },
+            "prompt_tokens": 1724,
+            "prompt_tokens_details": {
+              "audio_tokens": 86,
+              "cached_tokens": 0,
+              "image_tokens": 302,
+              "text_tokens": 1336
+            },
+            "total_tokens": 2569
+          }
+        },
+        {
+          "trace_id": 13,
+          "event": "draft_validated",
+          "elapsed_ms": 34832,
+          "usage": {
+            "completion_tokens": 2481,
+            "completion_tokens_details": {
+              "reasoning_tokens": 1672,
+              "text_tokens": 809
+            },
+            "prompt_tokens": 1901,
+            "prompt_tokens_details": {
+              "audio_tokens": 86,
+              "cached_tokens": 0,
+              "image_tokens": 302,
+              "text_tokens": 1513
+            },
+            "total_tokens": 4382
+          }
+        }
+      ]
+    }
+  ]
+}
