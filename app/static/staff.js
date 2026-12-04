@@ -1,3 +1,5 @@
+import { escapeHtml, followEvidenceLink, renderMessageBody, renderModelMetrics, renderSourceChips } from "./evidence.js";
+
 const state = {
   tab: "pending",
   referrals: { pending: [], handed_off: [], all: [], pending_count: 0, handed_off_count: 0 },
@@ -16,15 +18,6 @@ const el = {
   detailPane: document.getElementById("detailPane"),
   filterTabs: document.querySelectorAll(".filter-tab"),
 };
-
-function escapeHtml(text) {
-  return String(text ?? "")
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
-}
 
 function formatTime(iso) {
   if (!iso) return "—";
@@ -70,26 +63,6 @@ function syncUrl(caseId) {
     url.searchParams.delete("caseId");
   }
   window.history.replaceState({}, "", url.toString());
-}
-
-function renderSourceChips(ids) {
-  if (!Array.isArray(ids) || ids.length === 0) return "";
-  return ids
-    .map(
-      (id) =>
-        `<button type="button" class="source-chip" data-source="${escapeHtml(id)}">${escapeHtml(id)}</button>`
-    )
-    .join("");
-}
-
-function highlightEvidenceMessage(sourceLabel) {
-  const target = document.getElementById(`staff-msg-${sourceLabel}`);
-  if (!target) return;
-  target.scrollIntoView({ behavior: "smooth", block: "center" });
-  target.classList.remove("highlighted");
-  void target.offsetWidth;
-  target.classList.add("highlighted");
-  window.setTimeout(() => target.classList.remove("highlighted"), 1800);
 }
 
 function getCurrentList() {
@@ -256,18 +229,19 @@ function renderDetail() {
     : "";
 
   const studentMessages = (r.messages || []).filter((m) => m.role === "student");
+  const modalityLabels = { text: "原始文字", audio: "原始录音", image: "上传的图片" };
   const evidenceHtml = studentMessages
     .map(
       (m) => `
-        <article class="msg-item student" id="staff-msg-${escapeHtml(m.source_label)}">
+        <article class="msg-item student" id="msg-${escapeHtml(m.source_label)}" tabindex="-1">
           <div class="msg-meta">
             <span class="msg-role">
-              <span class="source-chip" data-source="${escapeHtml(m.source_label)}">${escapeHtml(m.source_label)}</span>
-              <span>学生原文（${escapeHtml(m.modality)}）</span>
+              <span class="badge badge-draft mono">${escapeHtml(m.source_label)}</span>
+              <span>${modalityLabels[m.modality] || "学生消息"}</span>
             </span>
             <span class="mono">${escapeHtml(formatTime(m.created_at))}</span>
           </div>
-          <p class="msg-content">${escapeHtml(m.content)}</p>
+          ${renderMessageBody(m)}
         </article>
       `
     )
@@ -282,6 +256,7 @@ function renderDetail() {
             <span class="trace-time">${escapeHtml(formatTime(t.created_at))}</span>
           </div>
           <div>${escapeHtml(t.summary)}</div>
+          ${renderModelMetrics(t.payload)}
         </li>
       `
     )
@@ -334,7 +309,7 @@ function renderDetail() {
 
       <div class="card" style="margin-bottom:16px;">
         <div class="card-header">
-          <h3 class="card-title">求助草稿（点击编号可定位原文）</h3>
+          <h3 class="card-title">求助草稿（点击编号可查看来源）</h3>
         </div>
         <div class="card-body">
           <div class="draft-summary">${escapeHtml(draft.summary || "无摘要")}</div>
@@ -345,7 +320,7 @@ function renderDetail() {
 
       <div class="card">
         <div class="card-header">
-          <h3 class="card-title">原始求助消息（证据原文）</h3>
+          <h3 class="card-title">原始求助消息</h3>
         </div>
         <div class="card-body">
           <div class="message-stream" style="margin-bottom:0; max-height:300px;">
@@ -453,10 +428,6 @@ el.queueList.addEventListener("click", (e) => {
   renderDetail();
 });
 
-document.addEventListener("click", (e) => {
-  const chip = e.target.closest(".source-chip");
-  if (!chip) return;
-  highlightEvidenceMessage(chip.dataset.source);
-});
+document.addEventListener("click", followEvidenceLink);
 
 loadReferrals(state.selectedCaseId);

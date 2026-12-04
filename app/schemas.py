@@ -106,11 +106,27 @@ def validate_draft_against_context(
     valid_source_labels: set[str],
     available_slot_ids: set[str],
     *,
-    allow_student_edited: bool = False,
+    text_sources: dict[str, str] | None = None,
 ) -> tuple[ReferralDraft, list[str]]:
     """服务端校验草稿字段与证据来源 ID，对缺失证据的字段标为待确认。"""
     data = raw_draft.model_dump() if isinstance(raw_draft, ReferralDraft) else (raw_draft or {})
     notes: list[str] = []
+
+    def verified_sources(ids: list[str], raw: Any, label: str) -> list[str]:
+        raw_quotes = raw.get("text_evidence_quotes") if isinstance(raw, dict) else None
+        quotes = raw_quotes if isinstance(raw_quotes, dict) else {}
+        valid = []
+        for source in _dedupe(ids):
+            if source not in valid_source_labels:
+                notes.append(f"{label} 移除了无效来源编号 {source}")
+                continue
+            if text_sources is not None and source in text_sources:
+                quote = str(quotes.get(source) or "").strip()
+                if not quote or quote not in text_sources[source]:
+                    notes.append(f"{label} 的文字来源 {source} 缺少可核对原句")
+                    continue
+            valid.append(source)
+        return valid
 
     validated_fields: dict[str, DraftField] = {}
     pending = [
@@ -120,34 +136,28 @@ def validate_draft_against_context(
     ]
 
     for field_name, label in FIELD_LABELS.items():
-        field = _coerce_draft_field(data.get(field_name))
-        valid_ev = _dedupe([ev for ev in field.evidence_ids if ev in valid_source_labels])
-        dropped_ev = [ev for ev in field.evidence_ids if ev and ev not in valid_source_labels]
-        if dropped_ev:
-            notes.append(f"{label} 移除了无效来源编号: {', '.join(dropped_ev)}")
-
-        field.evidence_ids = valid_ev
+        raw_field = data.get(field_name)
+        field = _coerce_draft_field(raw_field)
+        field.evidence_ids = verified_sources(field.evidence_ids, raw_field, label)
         if not field.value:
             field.status = "needs_confirmation"
             field.evidence_ids = []
             reminder = f"请补充「{label}」"
             if reminder not in pending:
                 pending.append(reminder)
-        elif not valid_ev and not allow_student_edited:
+        elif not field.evidence_ids:
             field.status = "needs_confirmation"
             notes.append(f"{label} 缺少可核查消息来源，已标为待确认")
             reminder = f"请确认「{label}」是否准确"
             if reminder not in pending:
                 pending.append(reminder)
-        elif allow_student_edited and field.value:
-            field.status = "confirmed"
 
         validated_fields[field_name] = field
 
-    urgent = _coerce_urgent(data.get("urgent_contact_request"))
-    urgent_valid_ev = _dedupe([ev for ev in urgent.evidence_ids if ev in valid_source_labels])
-    urgent.evidence_ids = urgent_valid_ev
-    if urgent.requested and not urgent_valid_ev and not allow_student_edited:
+    raw_urgent = data.get("urgent_contact_request")
+    urgent = _coerce_urgent(raw_urgent)
+    urgent.evidence_ids = verified_sources(urgent.evidence_ids, raw_urgent, "尽快联系")
+    if urgent.requested and not urgent.evidence_ids:
         urgent.requested = False
         urgent.quote = ""
         notes.append("尽快联系诉求缺少原始消息依据，已重置为未触发")

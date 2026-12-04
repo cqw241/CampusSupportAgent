@@ -4,12 +4,14 @@ import json
 import sqlite3
 import uuid
 from datetime import datetime, timezone
+from time import perf_counter
 from typing import Any
 
 from app.config import Settings
 from app.db import init_db, open_connection
-from app.llm import run_agent_turn
-from app.schemas import ReferralDraft, UpdateDraftRequest, validate_draft_against_context
+from app.llm import LLMError, run_agent_turn
+from app.media import MAX_CASE_MEDIA_BYTES, MessageMedia
+from app.schemas import FIELD_LABELS, ReferralDraft, UpdateDraftRequest, validate_draft_against_context
 
 STATUS_LABELS = {
     "DRAFTING": "草稿整理中",
@@ -208,13 +210,64 @@ class CampusSupportService:
         finally:
             conn.close()
 
-    def submit_student_message(self, case_id: str, content: str) -> dict[str, Any]:
+    def get_message_media(self, case_id: str, source_label: str) -> MessageMedia:
+        conn = self._connect()
+        try:
+            row = conn.execute(
+                """
+                SELECT media.content_type, media.data FROM message_media media
+                JOIN messages m ON m.id = media.message_id
+                WHERE m.case_id = ? AND m.source_label = ?
+                """,
+                (case_id, source_label),
+            ).fetchone()
+            if not row:
+                raise ServiceError(404, "未找到该消息的原始附件")
+            return MessageMedia(row["content_type"], row["data"])
+        finally:
+            conn.close()
+
+    def _record_student_message(
+        self,
+        conn: sqlite3.Connection,
+        case_id: str,
+        source_label: str,
+        content: str,
+        now: str,
+        media: MessageMedia | None = None,
+    ) -> None:
+        message_id = _new_id("msg")
+        modality = media.modality if media else "text"
+        conn.execute(
+            """
+            INSERT INTO messages (id, case_id, source_label, role, modality, content, created_at)
+            VALUES (?, ?, ?, 'student', ?, ?, ?)
+            """,
+            (message_id, case_id, source_label, modality, content, now),
+        )
+        if media:
+            conn.execute(
+                "INSERT INTO message_media (message_id, content_type, data) VALUES (?, ?, ?)",
+                (message_id, media.content_type, media.data),
+            )
+        self._append_trace(
+            conn,
+            case_id,
+            "message_received",
+            f"收到学生消息 {source_label}",
+            {"source_label": source_label, "modality": modality},
+        )
+
+    def submit_student_message(
+        self, case_id: str, content: str, *, media: MessageMedia | None = None
+    ) -> dict[str, Any]:
         cleaned = content.strip()
-        if not cleaned:
+        if not cleaned and not media:
             raise ServiceError(400, "求助内容不能为空")
 
         conn = self._connect()
         try:
+            conn.execute("BEGIN")
             case_row = conn.execute("SELECT * FROM cases WHERE id = ?", (case_id,)).fetchone()
             if not case_row:
                 raise ServiceError(404, f"未找到求助会话: {case_id}")
@@ -225,44 +278,33 @@ class CampusSupportService:
                 conn.execute("SELECT * FROM students WHERE id = ?", (case_row["student_id"],)).fetchone()
             )
 
-            student_msg_count = conn.execute(
-                "SELECT COUNT(*) FROM messages WHERE case_id = ? AND role = 'student'",
-                (case_id,),
-            ).fetchone()[0]
-            source_label = f"M{student_msg_count + 1}"
-            now = _now_iso()
-
-            conn.execute("BEGIN IMMEDIATE")
-            conn.execute(
+            history = []
+            total_media_bytes = len(media.data) if media else 0
+            for row in conn.execute(
                 """
-                INSERT INTO messages (id, case_id, source_label, role, modality, content, created_at)
-                VALUES (?, ?, ?, 'student', 'text', ?, ?)
+                SELECT m.*, media.content_type, media.data FROM messages m
+                LEFT JOIN message_media media ON media.message_id = m.id
+                WHERE m.case_id = ? ORDER BY m.rowid
                 """,
-                (_new_id("msg"), case_id, source_label, cleaned, now),
-            )
-            self._append_trace(
-                conn,
-                case_id,
-                "message_received",
-                f"收到学生文字消息 {source_label}",
-                {"source_label": source_label, "length": len(cleaned)},
-            )
-            conn.execute("UPDATE cases SET updated_at = ? WHERE id = ?", (now, case_id))
+                (case_id,),
+            ):
+                message = dict(row)
+                data = message.pop("data")
+                content_type = message.pop("content_type")
+                if data is not None:
+                    total_media_bytes += len(data)
+                    message["media"] = MessageMedia(content_type, data)
+                history.append(message)
+            if total_media_bytes > MAX_CASE_MEDIA_BYTES:
+                raise ServiceError(413, "本次求助的附件总大小不能超过 12 MiB，可继续发送文字")
             conn.execute("COMMIT")
-
-            history = [
-                dict(r)
-                for r in conn.execute(
-                    "SELECT * FROM messages WHERE case_id = ? ORDER BY created_at, rowid",
-                    (case_id,),
-                ).fetchall()
-            ]
-        except Exception:
-            if conn.in_transaction:
-                conn.execute("ROLLBACK")
-            raise
         finally:
             conn.close()
+
+        student_count = sum(m["role"] == "student" for m in history)
+        assistant_count = len(history) - student_count
+        source_label = f"M{student_count + 1}"
+        history.append({"role": "student", "source_label": source_label, "content": cleaned, "media": media})
 
         # 模型与只读工具调用在数据库写事务外执行，避免长时间持锁
         def query_slots_tool(preferred_day: str | None, time_window: str | None) -> list[dict[str, Any]]:
@@ -272,34 +314,72 @@ class CampusSupportService:
                 time_window=time_window,
             )
 
-        turn_result = run_agent_turn(
-            settings=self.settings,
-            student=student,
-            messages_history=history,
-            query_slots_fn=query_slots_tool,
-        )
-
-        available_slots = self.list_slots(available_only=True)
-        valid_source_labels = {m["source_label"] for m in history if m["role"] == "student"}
-        available_slot_ids = {s["id"] for s in available_slots}
-
-        validated_draft, validation_notes = validate_draft_against_context(
-            turn_result.raw_draft,
-            valid_source_labels=valid_source_labels,
-            available_slot_ids=available_slot_ids,
-            allow_student_edited=False,
-        )
+        started = perf_counter()
+        try:
+            turn_result = run_agent_turn(
+                settings=self.settings,
+                student=student,
+                messages_history=history,
+                query_slots_fn=query_slots_tool,
+            )
+        except LLMError as exc:
+            trace_conn = self._connect()
+            try:
+                self._append_trace(
+                    trace_conn, case_id, "model_failed", "本轮草稿整理未完成",
+                    {
+                        "model": self.settings.dashscope_model,
+                        "elapsed_ms": round((perf_counter() - started) * 1000),
+                        "model_calls": exc.model_calls,
+                    },
+                )
+            finally:
+                trace_conn.close()
+            raise
+        elapsed_ms = round((perf_counter() - started) * 1000)
+        turn_metrics = {
+            "model": turn_result.model_name,
+            "used_mock": turn_result.used_mock,
+            "usage": turn_result.usage,
+            "elapsed_ms": elapsed_ms,
+            "model_calls": turn_result.model_calls,
+        }
 
         conn = self._connect()
         try:
-            assistant_count = conn.execute(
-                "SELECT COUNT(*) FROM messages WHERE case_id = ? AND role = 'assistant'",
+            conn.execute("BEGIN IMMEDIATE")
+            latest = conn.execute("SELECT status, draft_json FROM cases WHERE id = ?", (case_id,)).fetchone()
+            message_count = conn.execute(
+                "SELECT COUNT(*) FROM messages WHERE case_id = ?",
                 (case_id,),
             ).fetchone()[0]
+            if (
+                latest["status"] != "DRAFTING"
+                or latest["draft_json"] != case_row["draft_json"]
+                or message_count != len(history) - 1
+            ):
+                self._append_trace(
+                    conn, case_id, "draft_superseded", "求助已有更新，本轮草稿未写入", turn_metrics
+                )
+                conn.execute("COMMIT")
+                raise ServiceError(409, "求助已有更新，请刷新后再发送")
+
+            validated_draft, validation_notes = validate_draft_against_context(
+                turn_result.raw_draft,
+                valid_source_labels={m["source_label"] for m in history if m["role"] == "student"},
+                available_slot_ids={
+                    r["id"] for r in conn.execute("SELECT id FROM slots WHERE is_booked = 0")
+                },
+                text_sources=(
+                    {m["source_label"]: m["content"] for m in history if m["role"] == "student" and not m.get("media")}
+                    if not turn_result.used_mock and any(m.get("media") for m in history)
+                    else None
+                ),
+            )
             assistant_label = f"A{assistant_count + 1}"
             now = _now_iso()
 
-            conn.execute("BEGIN IMMEDIATE")
+            self._record_student_message(conn, case_id, source_label, cleaned, now, media)
             conn.execute(
                 """
                 INSERT INTO messages (id, case_id, source_label, role, modality, content, created_at)
@@ -329,9 +409,7 @@ class CampusSupportService:
                 "draft_validated",
                 f"模型（{turn_result.model_name}）生成草稿并通过服务端校验",
                 {
-                    "model": turn_result.model_name,
-                    "used_mock": turn_result.used_mock,
-                    "usage": turn_result.usage,
+                    **turn_metrics,
                     "validation_notes": validation_notes,
                     "recommended_slot_ids": validated_draft.recommended_slot_ids,
                 },
@@ -348,6 +426,7 @@ class CampusSupportService:
     def update_draft(self, case_id: str, patch: UpdateDraftRequest) -> dict[str, Any]:
         conn = self._connect()
         try:
+            conn.execute("BEGIN IMMEDIATE")
             case_row = conn.execute("SELECT * FROM cases WHERE id = ?", (case_id,)).fetchone()
             if not case_row:
                 raise ServiceError(404, f"未找到求助会话: {case_id}")
@@ -359,19 +438,6 @@ class CampusSupportService:
                 if case_row["draft_json"]
                 else ReferralDraft()
             )
-            if patch.summary is not None:
-                current.summary = patch.summary.strip()
-            if patch.help_wanted is not None:
-                current.help_wanted.value = patch.help_wanted.strip()
-            if patch.life_impact is not None:
-                current.life_impact.value = patch.life_impact.strip()
-            if patch.contact_preference is not None:
-                current.contact_preference.value = patch.contact_preference.strip()
-            if patch.urgent_requested is not None:
-                current.urgent_contact_request.requested = patch.urgent_requested
-            if patch.urgent_quote is not None:
-                current.urgent_contact_request.quote = patch.urgent_quote.strip()
-
             valid_labels = {
                 r["source_label"]
                 for r in conn.execute(
@@ -379,6 +445,43 @@ class CampusSupportService:
                     (case_id,),
                 ).fetchall()
             }
+            source_label = f"M{len(valid_labels) + 1}"
+            corrections = []
+            for name, label in FIELD_LABELS.items():
+                supplied = getattr(patch, name)
+                field = getattr(current, name)
+                if supplied is None or supplied.strip() == field.value:
+                    continue
+                field.value = supplied.strip()
+                field.status = "confirmed" if field.value else "needs_confirmation"
+                field.evidence_ids = [source_label] if field.value else []
+                corrections.append(f"{label}：{field.value or '撤回此项，待补充'}")
+                if name == "contact_preference":
+                    current.recommended_slot_ids = []
+
+            if patch.summary is not None and patch.summary.strip() != current.summary:
+                current.summary = patch.summary.strip()
+                corrections.append(f"转介摘要：{current.summary or '由草稿字段重新整理'}")
+            elif corrections:
+                current.summary = ""
+
+            urgent = current.urgent_contact_request
+            if patch.urgent_requested is not None or patch.urgent_quote is not None:
+                requested = urgent.requested if patch.urgent_requested is None else patch.urgent_requested
+                quote = (patch.urgent_quote or "").strip() if patch.urgent_quote is not None else urgent.quote
+                if (requested, quote) != (urgent.requested, urgent.quote):
+                    urgent.requested = requested
+                    urgent.quote = quote if requested else ""
+                    urgent.evidence_ids = [source_label] if requested else []
+                    corrections.append(f"尽快联系：{urgent.quote or ('希望尽快联系' if requested else '撤回此诉求')}")
+
+            now = _now_iso()
+            if corrections:
+                text = "学生更正草稿\n" + "\n".join(corrections)
+                self._record_student_message(conn, case_id, source_label, text, now)
+                valid_labels.add(source_label)
+                current.pending_confirmations = []
+
             available_ids = {
                 r["id"] for r in conn.execute("SELECT id FROM slots WHERE is_booked = 0").fetchall()
             }
@@ -386,10 +489,7 @@ class CampusSupportService:
                 current,
                 valid_source_labels=valid_labels,
                 available_slot_ids=available_ids,
-                allow_student_edited=True,
             )
-            now = _now_iso()
-            conn.execute("BEGIN IMMEDIATE")
             conn.execute(
                 "UPDATE cases SET draft_json = ?, updated_at = ? WHERE id = ?",
                 (validated.model_dump_json(), now, case_id),
@@ -572,7 +672,11 @@ class CampusSupportService:
             (case_row["student_id"],),
         ).fetchone()
         message_rows = conn.execute(
-            "SELECT * FROM messages WHERE case_id = ? ORDER BY created_at, rowid",
+            """
+            SELECT m.*, media.content_type AS media_type
+            FROM messages m LEFT JOIN message_media media ON media.message_id = m.id
+            WHERE m.case_id = ? ORDER BY m.rowid
+            """,
             (case_id,),
         ).fetchall()
         booking_row = conn.execute(
@@ -630,7 +734,16 @@ class CampusSupportService:
             "created_at": case_row["created_at"],
             "updated_at": case_row["updated_at"],
             "student": dict(student_row),
-            "messages": [dict(m) for m in message_rows],
+            "messages": [
+                {
+                    **dict(m),
+                    "media_url": (
+                        f"/api/cases/{case_id}/messages/{m['source_label']}/media"
+                        if m["media_type"] else None
+                    ),
+                }
+                for m in message_rows
+            ],
             "draft": draft,
             "available_slots": [_format_slot(s) for s in avail_slot_rows],
             "booking": booking,

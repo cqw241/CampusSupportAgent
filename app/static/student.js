@@ -1,3 +1,6 @@
+import { escapeHtml, followEvidenceLink, renderMessageBody, renderModelMetrics, renderSourceChips } from "./evidence.js";
+import { startRecording } from "./recording.js";
+
 const STORAGE_CASE_KEY = "campus_support_active_case_id";
 
 const state = {
@@ -7,6 +10,9 @@ const state = {
   pendingRequestKey: null,
   isEditingDraft: false,
   isBusy: false,
+  recording: null,
+  attachment: null,
+  sendStatus: "",
 };
 
 const el = {
@@ -33,6 +39,12 @@ const el = {
   messageInput: document.getElementById("messageInput"),
   sendMessageBtn: document.getElementById("sendMessageBtn"),
   composerHint: document.getElementById("composerHint"),
+  recordBtn: document.getElementById("recordBtn"),
+  pickImageBtn: document.getElementById("pickImageBtn"),
+  imageInput: document.getElementById("imageInput"),
+  attachmentPreview: document.getElementById("attachmentPreview"),
+  previewMedia: document.getElementById("previewMedia"),
+  removeMediaBtn: document.getElementById("removeMediaBtn"),
   draftEmpty: document.getElementById("draftEmpty"),
   draftView: document.getElementById("draftView"),
   toggleEditDraftBtn: document.getElementById("toggleEditDraftBtn"),
@@ -53,15 +65,6 @@ const el = {
   studentTraceList: document.getElementById("studentTraceList"),
 };
 
-function escapeHtml(text) {
-  return String(text ?? "")
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
-}
-
 function formatTime(iso) {
   if (!iso) return "—";
   const d = new Date(iso);
@@ -78,7 +81,7 @@ function formatTime(iso) {
 
 async function apiFetch(url, options = {}) {
   const res = await fetch(url, {
-    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
+    headers: { "Content-Type": "application/json" },
     ...options,
   });
   const data = await res.json().catch(() => ({}));
@@ -104,26 +107,6 @@ function syncCaseUrl(caseId) {
   const url = new URL(window.location.href);
   url.searchParams.set("caseId", caseId);
   window.history.replaceState({}, "", url.toString());
-}
-
-function highlightEvidenceMessage(sourceLabel) {
-  const target = document.getElementById(`msg-${sourceLabel}`);
-  if (!target) return;
-  target.scrollIntoView({ behavior: "smooth", block: "center" });
-  target.classList.remove("highlighted");
-  void target.offsetWidth;
-  target.classList.add("highlighted");
-  window.setTimeout(() => target.classList.remove("highlighted"), 1800);
-}
-
-function renderSourceChips(ids) {
-  if (!Array.isArray(ids) || ids.length === 0) return "";
-  return ids
-    .map(
-      (id) =>
-        `<button type="button" class="source-chip" data-source="${escapeHtml(id)}" title="定位到消息 ${escapeHtml(id)}">${escapeHtml(id)}</button>`
-    )
-    .join("");
 }
 
 function renderProgress(c) {
@@ -183,15 +166,15 @@ function renderProfileAndMessages(c) {
       .map((m) => {
         const isStudent = m.role === "student";
         return `
-          <article class="msg-item ${isStudent ? "student" : "assistant"}" id="msg-${escapeHtml(m.source_label)}">
+          <article class="msg-item ${isStudent ? "student" : "assistant"}" id="msg-${escapeHtml(m.source_label)}" tabindex="-1">
             <div class="msg-meta">
               <span class="msg-role">
-                <span class="source-chip" data-source="${escapeHtml(m.source_label)}">${escapeHtml(m.source_label)}</span>
+                <span class="badge badge-draft mono">${escapeHtml(m.source_label)}</span>
                 <span>${isStudent ? escapeHtml(s.name) : "求助整理助手"}</span>
               </span>
               <span class="mono">${escapeHtml(formatTime(m.created_at))}</span>
             </div>
-            <p class="msg-content">${escapeHtml(m.content)}</p>
+            ${renderMessageBody(m)}
           </article>
         `;
       })
@@ -344,7 +327,7 @@ function renderSlotsOrReceipts(c) {
 
     const picked = slots.find((s) => s.id === state.selectedSlotId);
     if (picked) {
-      el.confirmBookingBtn.disabled = state.isBusy;
+      el.confirmBookingBtn.disabled = state.isBusy || Boolean(state.recording || state.attachment);
       el.confirmBookingBtn.textContent = `确认预约 ${picked.day_label} ${picked.start_time}–${picked.end_time} 并提交转介`;
     } else {
       el.confirmBookingBtn.disabled = true;
@@ -428,6 +411,7 @@ function renderSlotsOrReceipts(c) {
             <span class="trace-time">${escapeHtml(formatTime(t.created_at))}</span>
           </div>
           <div>${escapeHtml(t.summary)}</div>
+          ${renderModelMetrics(t.payload)}
         </li>
       `
     )
@@ -438,25 +422,62 @@ function renderAll() {
   if (!state.activeCase) return;
   renderProgress(state.activeCase);
   renderProfileAndMessages(state.activeCase);
+  renderComposer();
   renderDraft(state.activeCase);
   renderSlotsOrReceipts(state.activeCase);
 }
 
+function renderComposer() {
+  const { attachment, isBusy, recording, sendStatus } = state;
+  const kind = attachment?.blob.type === "audio/wav" ? "语音" : "图片";
+  el.sendMessageBtn.disabled = isBusy || Boolean(recording);
+  el.sendMessageBtn.textContent = sendStatus ? "正在整理草稿…" : attachment ? `发送${kind}` : "发送并整理草稿";
+  el.recordBtn.disabled = isBusy || Boolean(attachment) || Boolean(recording && !recording.stop);
+  el.recordBtn.textContent = recording ? "结束录音" : "录制语音";
+  el.recordBtn.setAttribute("aria-pressed", String(Boolean(recording?.stop)));
+  el.pickImageBtn.disabled = isBusy || Boolean(attachment || recording);
+  el.removeMediaBtn.disabled = isBusy;
+  el.newCaseBtn.disabled = isBusy || Boolean(recording);
+  el.refreshBtn.disabled = isBusy || Boolean(recording);
+  el.messageInput.readOnly = isBusy;
+  el.toggleEditDraftBtn.disabled = isBusy;
+  el.saveDraftBtn.disabled = isBusy;
+  el.composerHint.textContent = sendStatus || (
+    recording?.stop ? "正在录音。点击「结束录音」可先试听。" :
+    recording ? "正在打开麦克风…" :
+    attachment ? `${kind}已就绪。输入框里的文字可在附件发送后另行发送。` :
+    "发送消息后会更新草稿和可选预约时段。"
+  );
+  if (state.activeCase && state.activeCase.status === "DRAFTING" && state.selectedSlotId) {
+    el.confirmBookingBtn.disabled = isBusy || Boolean(recording || attachment);
+  }
+}
+
 function setBusy(busy, hintText = "") {
   state.isBusy = busy;
-  el.sendMessageBtn.disabled = busy;
-  el.newCaseBtn.disabled = busy;
-  el.refreshBtn.disabled = busy;
-  if (busy) {
-    el.sendMessageBtn.textContent = "正在整理草稿…";
-    if (hintText) el.composerHint.textContent = hintText;
-  } else {
-    el.sendMessageBtn.textContent = "发送并整理草稿";
-    el.composerHint.textContent = "发送后由 Agent 整理草稿并查询空档，不会直接预约。";
+  state.sendStatus = hintText;
+  renderComposer();
+}
+
+function setAttachment(blob) {
+  if (state.attachment) URL.revokeObjectURL(state.attachment.url);
+  state.attachment = blob ? { blob, url: URL.createObjectURL(blob) } : null;
+  el.attachmentPreview.classList.toggle("hidden", !blob);
+  el.previewMedia.replaceChildren();
+  if (blob) {
+    const isAudio = blob.type === "audio/wav";
+    const preview = document.createElement(isAudio ? "audio" : "img");
+    preview.src = state.attachment.url;
+    if (isAudio) {
+      preview.className = "evidence-audio";
+      preview.controls = true;
+      preview.setAttribute("aria-label", "待发送的语音");
+    } else {
+      preview.alt = "待发送的图片";
+    }
+    el.previewMedia.append(preview);
   }
-  if (state.activeCase && state.activeCase.status === "DRAFTING" && state.selectedSlotId) {
-    el.confirmBookingBtn.disabled = busy;
-  }
+  renderComposer();
 }
 
 async function createNewCase(studentId) {
@@ -468,6 +489,7 @@ async function createNewCase(studentId) {
     method: "POST",
     body: JSON.stringify({ student_id: studentId || null }),
   });
+  setAttachment(null);
   state.activeCase = created;
   syncCaseUrl(created.id);
   renderAll();
@@ -475,6 +497,7 @@ async function createNewCase(studentId) {
 
 async function loadCase(caseId) {
   const data = await apiFetch(`/api/cases/${encodeURIComponent(caseId)}`);
+  if (data.status !== "DRAFTING") setAttachment(null);
   state.activeCase = data;
   syncCaseUrl(data.id);
   renderAll();
@@ -522,46 +545,111 @@ async function bootstrap() {
 el.dismissErrorBtn.addEventListener("click", clearError);
 
 el.newCaseBtn.addEventListener("click", async () => {
+  setBusy(true);
   try {
     await createNewCase(el.studentSelect.value);
   } catch (err) {
     showError(err.message);
+  } finally {
+    setBusy(false);
   }
 });
 
 el.refreshBtn.addEventListener("click", async () => {
   if (!state.activeCase) return;
   clearError();
+  setBusy(true);
   try {
     await loadCase(state.activeCase.id);
   } catch (err) {
     showError(err.message);
+  } finally {
+    setBusy(false);
   }
 });
 
 document.querySelectorAll(".sample-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
+    if (state.isBusy) return;
     el.messageInput.value = btn.dataset.sample || "";
     el.messageInput.focus();
   });
 });
 
+el.pickImageBtn.addEventListener("click", () => el.imageInput.click());
+el.imageInput.addEventListener("change", () => {
+  const file = el.imageInput.files[0];
+  el.imageInput.value = "";
+  if (!file) return;
+  clearError();
+  if (!["image/png", "image/jpeg"].includes(file.type) || !file.size || file.size > 4 * 1024 * 1024) {
+    showError("请选择不超过 4 MiB 的 PNG 或 JPEG 图片");
+    return;
+  }
+  setAttachment(file);
+  el.sendMessageBtn.focus();
+});
+
+el.recordBtn.addEventListener("click", async () => {
+  if (!state.activeCase || state.isBusy || state.attachment) return;
+  if (state.recording?.stop) {
+    state.recording.stop();
+    state.recording.stop = null;
+    renderComposer();
+    return;
+  }
+  clearError();
+  state.recording = {};
+  renderComposer();
+  const failed = (message) => {
+    state.recording = null;
+    renderComposer();
+    showError(message);
+    el.recordBtn.focus();
+  };
+  try {
+    const stop = await startRecording((blob) => {
+      state.recording = null;
+      setAttachment(blob);
+      el.sendMessageBtn.focus();
+    }, failed);
+    if (state.recording) state.recording.stop = stop;
+    renderComposer();
+    el.recordBtn.focus();
+  } catch (error) {
+    failed(
+      error.name === "NotAllowedError" ? "未获得麦克风权限，请允许录音后重试。" :
+      error.name === "NotFoundError" ? "未找到麦克风。" : error.message
+    );
+  }
+});
+
+el.removeMediaBtn.addEventListener("click", () => {
+  const trigger = state.attachment?.blob.type === "audio/wav" ? el.recordBtn : el.pickImageBtn;
+  setAttachment(null);
+  trigger.focus();
+});
+
 el.messageForm.addEventListener("submit", async (e) => {
   e.preventDefault();
-  if (!state.activeCase || state.isBusy) return;
+  if (!state.activeCase || state.isBusy || state.recording) return;
   const content = el.messageInput.value.trim();
-  if (!content) return;
+  const media = state.attachment?.blob;
+  if (!content && !media) return;
 
   clearError();
   setBusy(true, "正在调用模型整理求助草稿并查询可用预约时段，请稍候…");
   try {
-    const updated = await apiFetch(`/api/cases/${encodeURIComponent(state.activeCase.id)}/messages`, {
-      method: "POST",
-      body: JSON.stringify({ content }),
-    });
-    el.messageInput.value = "";
+    const path = `/api/cases/${encodeURIComponent(state.activeCase.id)}/messages`;
+    const updated = media
+      ? await apiFetch(`${path}/media`, { method: "POST", headers: { "Content-Type": media.type }, body: media })
+      : await apiFetch(path, { method: "POST", body: JSON.stringify({ content }) });
+    if (media) setAttachment(null);
+    else el.messageInput.value = "";
     state.activeCase = updated;
     state.isEditingDraft = false;
+    state.selectedSlotId = null;
+    state.pendingRequestKey = null;
     renderAll();
   } catch (err) {
     showError(err.message);
@@ -582,8 +670,9 @@ el.cancelEditDraftBtn.addEventListener("click", () => {
 
 el.draftEditForm.addEventListener("submit", async (e) => {
   e.preventDefault();
-  if (!state.activeCase) return;
+  if (!state.activeCase || state.isBusy) return;
   clearError();
+  setBusy(true);
   try {
     const updated = await apiFetch(`/api/cases/${encodeURIComponent(state.activeCase.id)}/draft`, {
       method: "PATCH",
@@ -596,9 +685,13 @@ el.draftEditForm.addEventListener("submit", async (e) => {
     });
     state.activeCase = updated;
     state.isEditingDraft = false;
+    state.selectedSlotId = null;
+    state.pendingRequestKey = null;
     renderAll();
   } catch (err) {
     showError(err.message);
+  } finally {
+    setBusy(false);
   }
 });
 
@@ -615,15 +708,14 @@ el.slotGrid.addEventListener("click", (e) => {
 });
 
 el.confirmBookingBtn.addEventListener("click", async () => {
-  if (!state.activeCase || !state.selectedSlotId || state.isBusy) return;
+  if (!state.activeCase || !state.selectedSlotId || state.isBusy || state.recording || state.attachment) return;
   clearError();
   if (!state.pendingRequestKey) {
     const rand = crypto.randomUUID ? crypto.randomUUID().slice(0, 12) : `${Date.now()}`;
     state.pendingRequestKey = `req-${state.activeCase.id}-${state.selectedSlotId}-${rand}`;
   }
-  el.confirmBookingBtn.disabled = true;
+  setBusy(true);
   el.confirmBookingBtn.textContent = "正在写入模拟预约服务…";
-  state.isBusy = true;
   try {
     const updated = await apiFetch(
       `/api/cases/${encodeURIComponent(state.activeCase.id)}/confirm-booking`,
@@ -642,15 +734,11 @@ el.confirmBookingBtn.addEventListener("click", async () => {
     showError(err.message);
     renderSlotsOrReceipts(state.activeCase);
   } finally {
-    state.isBusy = false;
+    setBusy(false);
   }
 });
 
-document.addEventListener("click", (e) => {
-  const chip = e.target.closest(".source-chip");
-  if (!chip) return;
-  highlightEvidenceMessage(chip.dataset.source);
-});
+document.addEventListener("click", followEvidenceLink);
 
 // Gentle refresh while waiting for staff handoff
 window.setInterval(async () => {
