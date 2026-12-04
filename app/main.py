@@ -18,7 +18,7 @@ from app.schemas import (
     SendMessageRequest,
     UpdateDraftRequest,
 )
-from app.service import CampusSupportService, ServiceError
+from app.service import BookingSlotConflict, CampusSupportService, ServiceError
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -138,6 +138,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def confirm_booking(case_id: str, payload: ConfirmBookingRequest) -> dict[str, Any]:
         try:
             return service.confirm_booking(case_id, payload.slot_id, payload.request_id)
+        except BookingSlotConflict as exc:
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail={"code": "slot_conflict", "message": exc.detail, "case": exc.case},
+            ) from exc
         except ServiceError as exc:
             raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 

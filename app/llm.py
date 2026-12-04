@@ -194,6 +194,20 @@ def _chat_completion_stream(
     }
 
 
+def slot_query_preferences(contact_preference: str) -> tuple[str | None, str | None]:
+    slot_preference = next(
+        (
+            clause for clause in re.split(r"[，。；,;]", contact_preference)
+            if re.search(r"周[三四五]", clause)
+            and not any(word in clause for word in ("不用考虑", "不方便", "不能", "取消"))
+        ),
+        contact_preference,
+    )
+    day = re.search(r"周[三四五]", slot_preference)
+    window = re.search(r"上午|下午|晚上", slot_preference)
+    return day.group() if day else None, window.group() if window else None
+
+
 def _run_mock_agent_turn(
     messages_history: list[dict[str, Any]],
     query_slots_fn: SlotQueryFn,
@@ -218,18 +232,7 @@ def _run_mock_agent_turn(
             break
     urgent_val, urgent_ids = find_sources(["尽快", "今天", "马上", "撑不住", "紧急"])
 
-    slot_preference = next(
-        (
-            clause for clause in re.split(r"[，。；,;]", pref_val)
-            if re.search(r"周[三四五]", clause)
-            and not any(word in clause for word in ("不用考虑", "不方便", "不能", "取消"))
-        ),
-        pref_val,
-    )
-    day = re.search(r"周[三四五]", slot_preference)
-    window = re.search(r"上午|下午|晚上", slot_preference)
-    preferred_day = day.group() if day else None
-    time_window = window.group() if window else None
+    preferred_day, time_window = slot_query_preferences(pref_val)
     slots = query_slots_fn(preferred_day, time_window)
     if not slots:
         slots = query_slots_fn(None, None)
